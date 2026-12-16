@@ -1,0 +1,25 @@
+[project]
+name = "retail-forecast-api"
+version = "1.0.0"
+description = "FastAPI forecasting service for the AI Retail Sales Forecasting desktop application"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "gpt2: tests that load real GPT-2 weights (set RSF_TEST_GPT2_MODEL)",
+    "mysql: tests that need a MySQL server (set RSF_TEST_MYSQL_URL)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
