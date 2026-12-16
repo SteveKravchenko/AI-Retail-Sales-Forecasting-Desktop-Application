@@ -1,0 +1,738 @@
+using System.Net;
+using System.Text.Json;
+using RetailForecast.Core.Charts;
+using RetailForecast.Core.Models;
+using RetailForecast.Core.Services;
+using RetailForecast.Core.ViewModels;
+
+namespace RetailForecast.Core.Tests;
+
+public class ForecastOptionsTests
+{
+    [Fact]
+    public void Defaults_to_month_after_history()
+    {
+        var options = new ForecastOptions();
+        options.SetDefaultsFrom(new DateOnly(2024, 12, 31));
+
+        Assert.Equal(2025, options.StartYear);
+        Assert.Equal(1, options.StartMonth);
+        Assert.Equal("Jan 2025", options.StartLabel);
+        Assert.Contains(2025, options.Years);
+        Assert.Contains(2023, options.Years);
+    }
+
+    [Fact]
+    public void Setting_a_date_outside_the_year_list_adds_it_in_order()
+    {
+        var options = new ForecastOptions();
+        options.StartMonthDate = new DateOnly(2040, 5, 1);
+
+        Assert.Equal(2040, options.Years[^1]);
+        Assert.Equal(5, options.StartMonth);
+
+        options.StartMonthDate = new DateOnly(1999, 2, 1);
+        Assert.Equal(1999, options.Years[0]);
+        Assert.Equal(options.Years.OrderBy(y => y), options.Years);
+    }
+
+    [Fact]
+    public void Exposes_the_three_horizons_and_twelve_months()
+    {
+        var options = new ForecastOptions();
+        Assert.Equal([3, 6, 12], options.Horizons.Select(h => h.Value));
+        Assert.Equal(12, options.Months.Count);
+        Assert.Equal("January", options.Months[0].Label);
+    }
+}
+
+public class WorkspaceTests
+{
+    [Fact]
+    public async Task Refresh_activates_the_remembered_dataset_and_latest_model()
+    {
+        using var host = new TestHost(settings: new AppSettings { ActiveDatasetId = 1 });
+
+        await host.Workspace.RefreshDatasetsAsync();
+
+        Assert.Single(host.Workspace.Datasets);
+        Assert.Equal(1, host.Workspace.ActiveDataset!.Id);
+        Assert.Equal(1, host.Workspace.ActiveModel!.Id);
+        Assert.Equal(2025, host.Workspace.Options.StartYear);
+        Assert.Equal(1, host.Workspace.Options.StartMonth);
+        Assert.Equal(1, host.Store.Stored.ActiveDatasetId);
+    }
+
+    [Fact]
+    public async Task Empty_backend_clears_the_workspace()
+    {
+        var handler = FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/datasets", "[]");
+        using var host = new TestHost(handler);
+
+        await host.Workspace.RefreshDatasetsAsync();
+
+        Assert.Empty(host.Workspace.Datasets);
+        Assert.Null(host.Workspace.ActiveDataset);
+        Assert.Null(host.Workspace.ActiveModel);
+    }
+
+    [Fact]
+    public async Task Forecast_trains_a_model_first_when_none_exists()
+    {
+        var handler = FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/models?dataset_id=1", "[]");
+        using var host = new TestHost(handler);
+        await host.Workspace.RefreshDatasetsAsync();
+        var raised = 0;
+        host.Workspace.ForecastsChanged += (_, _) => raised++;
+
+        var (forecast, trained) = await host.Workspace.GenerateForecastAsync(2025, 1, 12);
+
+        Assert.True(trained);
+        Assert.Equal(12, forecast.Points.Count);
+        Assert.Equal(1, handler.Count(HttpMethod.Post, "api/v1/models/train"));
+        Assert.Equal(1, raised);
+        var body = JsonDocument.Parse(handler.Requests.Last(r => r.Method == HttpMethod.Post).Body!).RootElement;
+        Assert.Equal(1, body.GetProperty("model_id").GetInt64());
+        Assert.Equal(12, body.GetProperty("horizon_months").GetInt32());
+    }
+
+    [Fact]
+    public async Task Forecast_reuses_the_existing_model()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+
+        var (_, trained) = await host.Workspace.GenerateForecastAsync(2025, 1, 3);
+
+        Assert.False(trained);
+        Assert.Equal(0, host.Handler.Count(HttpMethod.Post, "api/v1/models/train"));
+    }
+
+    [Fact]
+    public async Task Forecast_without_dataset_is_refused()
+    {
+        using var host = new TestHost();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.Workspace.GenerateForecastAsync(2025, 1, 3));
+    }
+
+    [Fact]
+    public async Task Deleting_the_active_dataset_resets_it()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+        host.Handler.OnJson(HttpMethod.Get, "api/v1/datasets", "[]");
+
+        await host.Workspace.DeleteDatasetAsync(1);
+
+        Assert.Null(host.Workspace.ActiveDataset);
+        Assert.Null(host.Settings.ActiveDatasetId);
+    }
+}
+
+public class DashboardViewModelTests
+{
+    private static DashboardViewModel Create(TestHost host) =>
+        new(host.Workspace, host.Navigation, host.Theme, host.Status, host.Dialogs);
+
+    [Fact]
+    public async Task Upload_shows_the_file_row()
+    {
+        using var host = new TestHost(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/datasets", "[]"));
+        var vm = Create(host);
+        Assert.False(vm.HasDataset);
+        Assert.Contains("Upload a CSV", vm.ModelStatusText);
+
+        using var dir = new TempDir();
+        var csv = dir.File("historical_sales_data.csv");
+        File.WriteAllText(csv, "Order Date,Units Sold\n01/01/2024,3\n");
+        host.Handler.OnFixture(HttpMethod.Get, "api/v1/datasets", "datasets");
+
+        await vm.UploadFileAsync(csv);
+
+        Assert.True(vm.HasDataset);
+        Assert.Equal("historical_sales_data.csv", vm.FileName);
+        Assert.Equal("2.07 MB", vm.FileSizeText);
+        Assert.Contains("40,907 rows", vm.FileDetailsText);
+        Assert.Contains("hold-out accuracy 97.4%", vm.ModelStatusText);
+        Assert.Equal(StatusKind.Success, host.Status.MessageKind);
+        Assert.Contains("2 warning(s)", host.Status.Message);
+        Assert.Equal(dir.Path, host.Settings.LastOpenFolder);
+    }
+
+    [Theory]
+    [InlineData("sales.csv", true)]
+    [InlineData("SALES.CSV", true)]
+    [InlineData("sales.tsv", true)]
+    [InlineData("sales.xlsx", false)]
+    [InlineData("sales", false)]
+    public void Only_text_files_are_accepted(string name, bool expected) => Assert.Equal(expected, DashboardViewModel.IsSupportedFile(name));
+
+    [Fact]
+    public async Task Unsupported_file_shows_an_error_without_uploading()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+
+        await vm.UploadFileAsync("/tmp/report.xlsx");
+
+        Assert.Single(host.Dialogs.Errors);
+        Assert.Equal(0, host.Handler.Count(HttpMethod.Post, "api/v1/datasets"));
+    }
+
+    [Fact]
+    public async Task Upload_errors_from_the_service_are_shown()
+    {
+        var handler = FakeHttpHandler.WithSampleData()
+            .OnJson(HttpMethod.Post, "api/v1/datasets", "{\"detail\":\"No date column could be found.\"}", HttpStatusCode.UnprocessableEntity);
+        using var host = new TestHost(handler);
+        var vm = Create(host);
+        using var dir = new TempDir();
+        var csv = dir.File("bad.csv");
+        File.WriteAllText(csv, "a,b\n1,2\n");
+
+        await vm.UploadFileAsync(csv);
+
+        Assert.Equal("No date column could be found.", host.Dialogs.Errors.Single());
+        Assert.Equal(StatusKind.Error, host.Status.MessageKind);
+        Assert.False(host.Status.IsBusy);
+    }
+
+    [Fact]
+    public async Task Generate_forecast_navigates_to_results()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+        var vm = Create(host);
+        ForecastNavigation? shown = null;
+        host.Navigation.ForecastRequested += (_, n) => shown = n;
+        host.Workspace.Options.HorizonMonths = 12;
+
+        await vm.GenerateForecastCommand.ExecuteAsync(null);
+
+        Assert.NotNull(shown);
+        Assert.Equal(12, shown!.Forecast.HorizonMonths);
+        Assert.Equal(PageKey.GenerateForecast, shown.Highlight);
+        Assert.Equal("Forecast generated successfully", host.Status.Message);
+    }
+
+    [Fact]
+    public async Task Actions_without_dataset_explain_what_to_do()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+
+        await vm.TrainModelCommand.ExecuteAsync(null);
+        await vm.GenerateForecastCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, host.Dialogs.Infos.Count);
+        Assert.Empty(host.Handler.Requests);
+    }
+
+    [Fact]
+    public async Task Browse_uses_the_dialog_and_cancel_does_nothing()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        host.Dialogs.NextOpenFile = null;
+
+        await vm.BrowseCommand.ExecuteAsync(null);
+
+        Assert.Empty(host.Handler.Requests);
+    }
+
+    [Fact]
+    public void Theme_toggle_is_saved()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+
+        vm.ToggleThemeCommand.Execute(null);
+
+        Assert.True(vm.IsDarkTheme);
+        Assert.Equal(AppTheme.Dark, host.Store.Stored.Theme);
+    }
+
+    [Fact]
+    public async Task Remove_dataset_asks_first()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+        var vm = Create(host);
+        host.Dialogs.ConfirmResult = false;
+
+        await vm.RemoveDatasetCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, host.Handler.Count(HttpMethod.Delete, "api/v1/datasets"));
+        Assert.Single(host.Dialogs.Confirmations);
+    }
+}
+
+public class UploadViewModelTests
+{
+    [Fact]
+    public async Task Shows_mapping_labels_and_category_merges()
+    {
+        using var host = new TestHost();
+        var dashboard = new DashboardViewModel(host.Workspace, host.Navigation, host.Theme, host.Status, host.Dialogs);
+        var vm = new UploadViewModel(host.Workspace, dashboard, host.Status, host.Dialogs);
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.NotNull(vm.Detail);
+        Assert.Equal("Date", vm.MappingRows[0].Field);
+        Assert.Contains(vm.MappingRows, m => m.Field == "Units sold" && m.Column == "Units Sold" && m.Method == "Header name");
+        Assert.Equal(["Promotion", "Disruption", "Holiday", "Other"], vm.NoteLabels.Select(l => l.Label));
+        Assert.True(vm.NoteLabels[0].Count > 0);
+        Assert.Contains(vm.CategoryMerges, m => m.Canonical == "Electronics" && m.Variants.Contains("ELEC.", StringComparison.Ordinal));
+        Assert.Contains("40,907 valid rows", vm.SummaryText);
+        Assert.Equal(2, vm.Warnings.Count);
+        Assert.Contains("GPT-2", vm.PreprocessingText);
+    }
+}
+
+public class TrainModelViewModelTests
+{
+    [Fact]
+    public async Task Training_shows_metrics_and_the_gpt2_benefit()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+        var vm = new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs);
+        await vm.OnNavigatedToAsync();
+        vm.SelectedHoldout = TrainModelViewModel.HoldoutOptions.First(o => o.Value == 6);
+        vm.SelectedSeasonality = TrainModelViewModel.SeasonalityOptions.First(o => o.Value == "multiplicative");
+
+        await vm.TrainCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasResult);
+        Assert.Equal("97.4%", vm.Metrics.Single(m => m.Label == "Accuracy").Value);
+        Assert.True(vm.LlmImproved);
+        Assert.Contains("23.7%", vm.LlmBenefitText);
+        Assert.Equal(4, vm.Candidates.Count);
+        Assert.Single(vm.Candidates, c => c.Selected);
+        Assert.Contains("Multiplicative", vm.Candidates.Single(c => c.Selected).Configuration);
+        Assert.Single(vm.Models);
+        Assert.Equal(7, vm.Scopes.Count);
+
+        var request = JsonDocument.Parse(host.Handler.Requests.Single(r => r.PathAndQuery == "api/v1/models/train").Body!).RootElement;
+        Assert.Equal(6, request.GetProperty("holdout_months").GetInt32());
+        Assert.Equal("multiplicative", request.GetProperty("seasonality_mode").GetString());
+        Assert.True(request.GetProperty("use_llm_features").GetBoolean());
+    }
+
+    [Fact]
+    public void Shows_why_gpt2_features_were_not_used()
+    {
+        using var host = new TestHost();
+        var vm = new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs);
+        var model = Fixtures.Model;
+        var noGain = model with
+        {
+            UseLlmFeatures = false,
+            Metrics = model.Metrics with { LlmImprovementPct = -4.2 },
+            Params = model.Params with { SeasonalityMode = "additive" },
+        };
+
+        vm.ShowResult(noGain);
+
+        Assert.False(vm.LlmImproved);
+        Assert.Contains("did not improve", vm.LlmBenefitText);
+
+        vm.ShowResult(model with { Metrics = model.Metrics with { Baseline = null, LlmImprovementPct = null }, Params = model.Params with { LlmFeaturesRequested = false } });
+        Assert.Contains("switched off", vm.LlmBenefitText);
+    }
+}
+
+public class ForecastViewModelTests
+{
+    private static ForecastViewModel Create(TestHost host) =>
+        new(host.Workspace, host.Theme, new ForecastExporter(), host.Shell, host.Status, host.Dialogs);
+
+    [Fact]
+    public void Table_is_split_into_two_halves()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+
+        vm.Show(Fixtures.Forecast12);
+
+        Assert.Equal(6, vm.LeftRows.Count);
+        Assert.Equal(6, vm.RightRows.Count);
+        Assert.Equal("Jan 2025", vm.LeftRows[0].Month);
+        Assert.Equal("19,224", vm.LeftRows[0].Predicted);
+        Assert.Equal("Jul 2025", vm.RightRows[0].Month);
+        Assert.NotNull(vm.Chart);
+        Assert.Contains("334,659", vm.SummaryText);
+        Assert.Contains("GPT-2", vm.ModelText);
+        Assert.Equal(12, host.Workspace.Options.HorizonMonths);
+
+        vm.Show(Fixtures.Forecast3);
+        Assert.Equal(2, vm.LeftRows.Count);
+        Assert.Single(vm.RightRows);
+    }
+
+    [Fact]
+    public void Chart_is_rebuilt_when_the_theme_changes()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.Show(Fixtures.Forecast12);
+        var before = vm.Chart;
+
+        host.Theme.Apply(AppTheme.Dark);
+
+        Assert.NotSame(before, vm.Chart);
+        Assert.Equal(ChartPalette.Dark.Text, vm.Chart!.TextColor);
+    }
+
+    [Fact]
+    public async Task Generate_uses_the_selected_start_month_duration_and_category()
+    {
+        using var host = new TestHost();
+        await host.Workspace.RefreshDatasetsAsync();
+        host.Handler.OnJson(HttpMethod.Get, "api/v1/models?dataset_id=1", "[" + FakeHttpHandler.ModelJson().Replace("\"scope\":\"\"", "\"scope\":\"Grocery\"", StringComparison.Ordinal) + "]");
+        var vm = Create(host);
+        vm.StartMonthValue = new DateTime(2025, 3, 1);
+        host.Workspace.Options.HorizonMonths = 6;
+        vm.SelectedScope = vm.Scopes.Single(s => s.Value == "Grocery");
+
+        await vm.GenerateCommand.ExecuteAsync(null);
+
+        var body = JsonDocument.Parse(host.Handler.Requests.Last(r => r.PathAndQuery == "api/v1/forecasts").Body!).RootElement;
+        Assert.Equal(2025, body.GetProperty("start_year").GetInt32());
+        Assert.Equal(3, body.GetProperty("start_month").GetInt32());
+        Assert.Equal(6, body.GetProperty("horizon_months").GetInt32());
+        Assert.Equal("Grocery", body.GetProperty("scope").GetString());
+        Assert.True(vm.HasForecast);
+        Assert.Equal("Forecast generated successfully", host.Status.Message);
+    }
+
+    [Fact]
+    public async Task Export_writes_the_file_and_offers_to_open_it()
+    {
+        using var host = new TestHost();
+        using var dir = new TempDir();
+        var vm = Create(host);
+        Assert.False(vm.ExportCommand.CanExecute(ExportFormat.Pdf));
+        vm.Show(Fixtures.Forecast12);
+        host.Dialogs.NextSaveFile = dir.File("report.pdf");
+
+        await vm.ExportCommand.ExecuteAsync(ExportFormat.Pdf);
+
+        Assert.True(File.Exists(dir.File("report.pdf")));
+        Assert.Equal(dir.File("report.pdf"), host.Shell.Opened.Single());
+        Assert.Equal(dir.Path, host.Settings.LastExportFolder);
+    }
+
+    [Fact]
+    public async Task Cancelled_export_writes_nothing()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.Show(Fixtures.Forecast3);
+        host.Dialogs.NextSaveFile = null;
+
+        await vm.ExportCommand.ExecuteAsync(ExportFormat.Csv);
+
+        Assert.Empty(host.Shell.Opened);
+        Assert.Empty(host.Dialogs.Confirmations);
+    }
+}
+
+public class HistoryViewModelTests
+{
+    [Fact]
+    public async Task Lists_filters_opens_and_deletes()
+    {
+        using var host = new TestHost();
+        var vm = new HistoryViewModel(host.Workspace, host.Navigation, host.Status, host.Dialogs);
+        ForecastNavigation? shown = null;
+        host.Navigation.ForecastRequested += (_, n) => shown = n;
+
+        await vm.OnNavigatedToAsync();
+        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal("3 forecast(s)", vm.CountText);
+
+        vm.SearchText = "12 Months";
+        Assert.Single(vm.Rows);
+        Assert.Equal("1 of 3 forecast(s)", vm.CountText);
+        vm.SearchText = "";
+
+        await vm.OpenCommand.ExecuteAsync(vm.Rows.Single(r => r.Id == 3));
+        Assert.Equal(3, shown!.Forecast.Id);
+        Assert.Equal(PageKey.ForecastHistory, shown.Highlight);
+
+        await vm.DeleteCommand.ExecuteAsync(vm.Rows.Single(r => r.Id == 1));
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Equal(2, vm.Total);
+        Assert.Equal(1, host.Handler.Count(HttpMethod.Delete, "api/v1/forecasts/1"));
+    }
+
+    [Fact]
+    public void Commands_need_a_selection()
+    {
+        using var host = new TestHost();
+        var vm = new HistoryViewModel(host.Workspace, host.Navigation, host.Status, host.Dialogs);
+        Assert.False(vm.OpenCommand.CanExecute(null));
+        Assert.True(vm.IsEmpty);
+    }
+}
+
+public class SettingsViewModelTests
+{
+    private static SettingsViewModel Create(TestHost host) =>
+        new(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), host.Shell, host.Status, host.Dialogs);
+
+    [Theory]
+    [InlineData("ftp://x", "3306", "http://")]
+    [InlineData("not a url", "3306", "http://")]
+    [InlineData("http://127.0.0.1:8000/", "70000", "port")]
+    [InlineData("http://127.0.0.1:8000/", "abc", "port")]
+    public void Validation_rejects_bad_input(string url, string port, string expected)
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.ApiBaseUrl = url;
+        vm.DatabasePort = port;
+
+        Assert.Contains(expected, vm.Validate());
+    }
+
+    [Fact]
+    public void Valid_defaults_pass()
+    {
+        using var host = new TestHost();
+        Assert.Null(Create(host).Validate());
+    }
+
+    [Fact]
+    public void Connection_changes_require_a_restart_but_appearance_does_not()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.SelectedTheme = SettingsViewModel.ThemeOptions[1];
+        Assert.False(vm.ApplyLocal(host.Settings));
+        Assert.Equal(AppTheme.Dark, host.Settings.Theme);
+        Assert.Equal(AppTheme.Dark, host.Theme.Current);
+
+        vm.OverrideDatabase = true;
+        vm.DatabasePassword = "s3cret";
+        Assert.True(vm.ApplyLocal(host.Settings));
+        Assert.Equal("s3cret", host.Settings.DatabasePasswordProtected);
+
+        vm.ApiBaseUrl = "http://127.0.0.1:9000";
+        Assert.True(vm.ApplyLocal(host.Settings));
+        Assert.Equal("http://127.0.0.1:9000/", host.Settings.ApiBaseUrl);
+        Assert.Equal("http://127.0.0.1:9000/", host.Api.BaseAddress.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Save_stores_local_and_server_settings()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        await vm.OnNavigatedToAsync();
+        vm.SelectedHorizon = vm.Horizons.Single(h => h.Value == 12);
+        vm.LlmEnabled = false;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(12, host.Store.Stored.DefaultHorizonMonths);
+        Assert.Equal(12, host.Workspace.Options.HorizonMonths);
+        var put = JsonDocument.Parse(host.Handler.Requests.Single(r => r.Method == HttpMethod.Put).Body!).RootElement;
+        Assert.False(put.GetProperty("llm_enabled").GetBoolean());
+        Assert.Equal(12, put.GetProperty("default_horizon_months").GetInt32());
+        Assert.Equal(0, host.Backend.RestartCalls);
+    }
+
+    [Fact]
+    public async Task Test_connection_reports_mysql_and_gpt2()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+
+        await vm.TestConnectionCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ConnectionOk);
+        Assert.Contains("MySQL 8.0", vm.ConnectionResult);
+        Assert.Contains("GPT-2", vm.ConnectionResult);
+    }
+
+    [Fact]
+    public async Task Test_connection_reports_offline_service()
+    {
+        using var host = new TestHost();
+        host.Handler.Offline = true;
+        var vm = Create(host);
+
+        await vm.TestConnectionCommand.ExecuteAsync(null);
+
+        Assert.False(vm.ConnectionOk);
+        Assert.Contains("Cannot reach", vm.ConnectionResult);
+    }
+
+    [Fact]
+    public async Task Restart_failure_is_reported()
+    {
+        using var host = new TestHost();
+        host.Backend.Result = new BackendStartResult(BackendState.NotConfigured, "Service not found");
+        var vm = Create(host);
+
+        await vm.RestartBackendCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, host.Backend.RestartCalls);
+        Assert.Equal("Service not found", host.Dialogs.Errors.Single());
+    }
+
+    [Theory]
+    [InlineData(false, "gpt2", true, null, "switched off")]
+    [InlineData(true, "gpt2", true, null, "loaded")]
+    [InlineData(true, "gpt2", false, null, "loads on first use")]
+    [InlineData(true, "lexicon", false, "transformers missing", "transformers missing")]
+    public void Llm_labels(bool enabled, string engine, bool loaded, string? error, string expected) =>
+        Assert.Contains(expected, SettingsViewModel.LlmLabel(new LlmStatus(enabled, engine, "gpt2", loaded, error)));
+}
+
+public class MainViewModelTests
+{
+    private static MainViewModel Create(TestHost host)
+    {
+        var dashboard = new DashboardViewModel(host.Workspace, host.Navigation, host.Theme, host.Status, host.Dialogs);
+        IPageViewModel[] pages =
+        [
+            dashboard,
+            new UploadViewModel(host.Workspace, dashboard, host.Status, host.Dialogs),
+            new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs),
+            new ForecastViewModel(host.Workspace, host.Theme, new ForecastExporter(), host.Shell, host.Status, host.Dialogs),
+            new HistoryViewModel(host.Workspace, host.Navigation, host.Status, host.Dialogs),
+            new SettingsViewModel(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), host.Shell, host.Status, host.Dialogs),
+            new AboutViewModel(host.Workspace, host.Shell, host.Backend, host.Status, host.Dialogs),
+        ];
+        return new MainViewModel(host.Workspace, host.Navigation, pages, host.Status, host.Backend, host.Theme, host.Dialogs)
+        {
+            HealthInterval = TimeSpan.FromHours(1),
+        };
+    }
+
+    [Fact]
+    public async Task Initialize_connects_loads_data_and_opens_the_dashboard()
+    {
+        using var host = new TestHost(settings: new AppSettings { Theme = AppTheme.Dark });
+        using var vm = Create(host);
+
+        await vm.InitializeAsync();
+
+        Assert.Equal(1, host.Backend.StartCalls);
+        Assert.Equal(AppTheme.Dark, host.Theme.Current);
+        Assert.Equal(PageKey.Dashboard, vm.CurrentPage!.Key);
+        Assert.True(vm.NavItems.Single(n => n.Key == PageKey.Dashboard).IsSelected);
+        Assert.Equal(ConnectionState.Connected, vm.Connection);
+        Assert.Equal("MySQL Connected", vm.ConnectionText);
+        Assert.Equal("Ready", vm.ReadyText);
+        Assert.NotNull(host.Workspace.ActiveDataset);
+        Assert.StartsWith("Retail Sales Forecasting v", vm.FooterText);
+    }
+
+    [Fact]
+    public async Task Missing_backend_leaves_the_app_usable_offline()
+    {
+        using var host = new TestHost();
+        host.Backend.Result = new BackendStartResult(BackendState.NotConfigured, "The forecasting service could not be found.");
+        using var vm = Create(host);
+
+        await vm.InitializeAsync();
+
+        Assert.Equal(ConnectionState.Offline, vm.Connection);
+        Assert.Equal("Service Offline", vm.ConnectionText);
+        Assert.Equal(StatusKind.Error, host.Status.MessageKind);
+        Assert.Equal(PageKey.Dashboard, vm.CurrentPage!.Key);
+    }
+
+    [Fact]
+    public async Task Database_down_is_shown()
+    {
+        var health = Fixtures.Json("health").Replace("\"connected\":true", "\"connected\":false", StringComparison.Ordinal);
+        using var host = new TestHost(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "health", health));
+        using var vm = Create(host);
+
+        await vm.RefreshHealthAsync();
+
+        Assert.Equal(ConnectionState.DatabaseDown, vm.Connection);
+        Assert.Equal("MySQL Disconnected", vm.ConnectionText);
+    }
+
+    [Fact]
+    public async Task Sidebar_navigation_and_forecast_highlighting()
+    {
+        using var host = new TestHost();
+        using var vm = Create(host);
+        await vm.InitializeAsync();
+
+        await vm.NavigateCommand.ExecuteAsync(PageKey.ForecastHistory);
+        Assert.Equal(PageKey.ForecastHistory, vm.CurrentPage!.Key);
+
+        host.Navigation.ShowForecast(Fixtures.Forecast12, PageKey.ForecastHistory);
+        Assert.Equal(PageKey.GenerateForecast, vm.CurrentPage!.Key);
+        Assert.Equal("Forecast Results", vm.CurrentPage.Title);
+        Assert.True(vm.NavItems.Single(n => n.Key == PageKey.ForecastHistory).IsSelected);
+        Assert.Single(vm.NavItems, n => n.IsSelected);
+
+        host.Navigation.NavigateTo(PageKey.Settings);
+        await StatusServiceTests.WaitUntil(() => vm.CurrentPage!.Key == PageKey.Settings);
+    }
+
+    [Fact]
+    public void Exit_and_close_confirmation()
+    {
+        using var host = new TestHost();
+        using var vm = Create(host);
+        var exited = false;
+        vm.ExitRequested += (_, _) => exited = true;
+
+        vm.ExitCommand.Execute(null);
+        Assert.True(exited);
+        Assert.True(vm.ConfirmClose());
+
+        using (host.Status.BeginBusy("Training"))
+        {
+            host.Dialogs.ConfirmResult = false;
+            Assert.False(vm.ConfirmClose());
+            Assert.Equal("Training", vm.ReadyText);
+        }
+    }
+
+    [Fact]
+    public void Dispose_stops_the_backend()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.Dispose();
+        Assert.True(host.Backend.Stopped);
+    }
+
+    [Theory]
+    [InlineData("steve", "ST")]
+    [InlineData("Steve Kravchenko", "SK")]
+    [InlineData("a.b.c", "AC")]
+    [InlineData("x", "X")]
+    public void Initials(string name, string expected) => Assert.Equal(expected, MainViewModel.Initials(name));
+}
+
+public class AboutViewModelTests
+{
+    [Fact]
+    public async Task Lists_component_versions()
+    {
+        using var host = new TestHost();
+        var vm = new AboutViewModel(host.Workspace, host.Shell, host.Backend, host.Status, host.Dialogs);
+        Assert.Contains(vm.Components, c => c.Label == "Forecasting service" && c.Value == "not reachable");
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.Equal("1.0.0", AboutViewModel.AppVersion);
+        Assert.Contains(vm.Components, c => c.Label == "Forecasting engine" && c.Value == "Prophet 1.6.0");
+        Assert.Contains(vm.Components, c => c.Label == "Database" && c.Value.StartsWith("MySQL 8.0", StringComparison.Ordinal));
+        vm.OpenLogFolderCommand.Execute(null);
+        Assert.Single(host.Shell.Opened);
+    }
+}
