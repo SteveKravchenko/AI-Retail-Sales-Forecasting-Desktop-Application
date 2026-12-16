@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Monthly files with day-first dates such as `01/02/2024` for 1 February no longer lose most of their months. When the
+  day order is not certain, the upload says how the dates were read.
+
 ## [1.0.0] - 2026-12-16
 
 First release: a Windows desktop application for retail buyers that forecasts monthly sales 3, 6 or 12 months
