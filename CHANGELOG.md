@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-16
+
+First release: a Windows desktop application for retail buyers that forecasts monthly sales 3, 6 or 12 months
+ahead from a CSV of historical sales.
+
+### Desktop application (.NET 8 WPF)
+
+- Dashboard with drag-and-drop CSV upload, forecast options (start year, start month, 3/6/12-month duration) and
+  Train Model / Generate Forecast actions.
+- Upload CSV page: datasets, detected columns, merged category spellings, store notes classified by GPT-2, and
+  warnings for skipped rows.
+- Train Model page: hold-out accuracy, MAPE, MAE and RMSE, the measured benefit of the GPT-2 features, and the
+  configurations compared.
+- Forecast Results page: month picker, historical (solid) and forecast (dashed) chart with prediction interval,
+  month/units table, and export to Excel, CSV, PNG and PDF.
+- Forecast History with search, reopen, export and delete; Settings; About.
+- Light and dark themes, footer with MySQL connection status, and automatic start and stop of the forecasting
+  service.
+
+### Forecasting service (Python / FastAPI)
+
+- Tolerant CSV ingestion: encoding and delimiter detection, header mapping by synonyms, fuzzy matching and GPT-2
+  similarity, and many date and number formats.
+- GPT-2 preprocessing: column detection, category normalisation and store-note events (promotion, disruption,
+  holiday) that become Prophet regressors. Falls back to a keyword lexicon when GPT-2 is unavailable.
+- Prophet training with automatic selection between additive/multiplicative seasonality, with and without GPT-2
+  features, on a hold-out window. On the sample data the GPT-2 features reduce the hold-out error by 23.7%.
+- MySQL 8 storage for datasets, monthly series, models and forecast history; REST API documented with OpenAPI.
+
+### Delivery
+
+- Windows installer (Inno Setup) bundling the self-contained app, the PyInstaller-built service and the GPT-2
+  weights, with a MySQL configuration page.
+- CI: backend tests against MySQL 8 and real GPT-2; desktop build, tests, XAML lint and a Windows UI smoke test;
+  a release workflow that builds and publishes the installer for version tags.
+- Documentation: user guide, installation, architecture, REST API and development guides.
+
+[1.0.0]: ../../releases/tag/v1.0.0
