@@ -662,6 +662,20 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public async Task Connection_text_names_the_engine_the_service_reports()
+    {
+        var health = Fixtures.Json("health").Replace("\"engine\":\"MySQL\"", "\"engine\":\"SQLite\"", StringComparison.Ordinal);
+        Assert.Contains("SQLite", health, StringComparison.Ordinal);
+        using var host = new TestHost(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "health", health));
+        using var vm = Create(host);
+
+        await vm.RefreshHealthAsync();
+
+        Assert.Equal("SQLite Connected", vm.ConnectionText);
+        Assert.StartsWith("SQLite ", vm.ConnectionDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sidebar_navigation_and_forecast_highlighting()
     {
         using var host = new TestHost();

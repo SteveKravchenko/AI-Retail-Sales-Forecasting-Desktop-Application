@@ -121,12 +121,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _connectionDetail = "Connecting to the forecasting service…";
 
+    /// <summary>Database engine reported by the service ("MySQL" in a normal installation).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionText))]
+    private string _databaseEngine = "MySQL";
+
     public bool IsConnected => Connection == ConnectionState.Connected;
 
     public string ConnectionText => Connection switch
     {
-        ConnectionState.Connected => "MySQL Connected",
-        ConnectionState.DatabaseDown => "MySQL Disconnected",
+        ConnectionState.Connected => $"{DatabaseEngine} Connected",
+        ConnectionState.DatabaseDown => $"{DatabaseEngine} Disconnected",
         ConnectionState.Offline => "Service Offline",
         _ => "Connecting…",
     };
@@ -231,9 +236,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var health = await Workspace.Api.GetHealthAsync(_cts.Token);
             Workspace.Health = health;
-            Connection = health.Database.Connected ? ConnectionState.Connected : ConnectionState.DatabaseDown;
+            ApplyDatabaseStatus(health.Database);
             ConnectionDetail = health.Database.Connected
-                ? $"MySQL {health.Database.Version} · {SettingsViewModel.LlmLabel(health.Llm)}"
+                ? $"{DatabaseEngine} {health.Database.Version} · {SettingsViewModel.LlmLabel(health.Llm)}"
                 : $"Database not reachable: {health.Database.Error}";
         }
         catch (ApiException ex)
@@ -332,7 +337,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(Workspace.Health) && Workspace.Health is { } health)
         {
-            Connection = health.Database.Connected ? ConnectionState.Connected : ConnectionState.DatabaseDown;
+            ApplyDatabaseStatus(health.Database);
         }
+    }
+
+    private void ApplyDatabaseStatus(DatabaseStatus database)
+    {
+        if (!string.IsNullOrWhiteSpace(database.Engine))
+        {
+            DatabaseEngine = database.Engine;
+        }
+
+        Connection = database.Connected ? ConnectionState.Connected : ConnectionState.DatabaseDown;
     }
 }
