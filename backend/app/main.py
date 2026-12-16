@@ -1,0 +1,103 @@
+"""FastAPI application factory.
+
+Run with ``uvicorn app.main:create_app --factory`` or ``python run_server.py``.
+"""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import threading
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from . import APP_NAME, __version__
+from .api.routes import health, router
+from .config import Settings, get_settings
+from .context import AppContext
+from .database import Database, DatabaseUnavailableError
+from .errors import AppError
+from .services.llm_preprocessor import LlmPreprocessor, build_preprocessor
+
+log = logging.getLogger("app")
+
+
+def configure_logging(settings: Settings) -> None:
+    root = logging.getLogger()
+    if getattr(root, "_rsf_configured", False):
+        return
+    level = getattr(logging, settings.log_level.upper(), logging.INFO)
+    root.setLevel(level)
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    console = logging.StreamHandler()
+    console.setFormatter(fmt)
+    root.addHandler(console)
+    try:
+        log_dir = settings.resolved_data_dir() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.handlers.RotatingFileHandler(
+            log_dir / "backend.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+    except OSError:  # pragma: no cover - read-only install dir
+        log.warning("File logging disabled: data directory is not writable")
+    for noisy in ("cmdstanpy", "prophet", "httpx", "urllib3", "filelock", "huggingface_hub"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    root._rsf_configured = True  # type: ignore[attr-defined]
+
+
+def create_app(settings: Settings | None = None, preprocessor: LlmPreprocessor | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings)
+    db = Database(settings.database_url, auto_create=settings.database_auto_create)
+    pre = preprocessor or build_preprocessor(settings.llm_enabled, settings.gpt2_model, settings.llm_offline)
+    ctx = AppContext(settings=settings, db=db, preprocessor=pre, lexicon=LlmPreprocessor(None, enabled=False))
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        log.info("%s API v%s starting (database: %s)", APP_NAME, __version__, db.display_name)
+        db.initialize(force=True)
+        if settings.llm_warmup and pre.enabled:
+            threading.Thread(target=pre.warmup, name="gpt2-warmup", daemon=True).start()
+        yield
+        db.dispose()
+
+    app = FastAPI(
+        title=f"{APP_NAME} API",
+        version=__version__,
+        description="Upload historical sales, train Prophet models with GPT-2 preprocessing and generate forecasts.",
+        lifespan=lifespan,
+    )
+    app.state.ctx = ctx
+
+    @app.exception_handler(AppError)
+    async def _app_error(_request: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+    @app.exception_handler(DatabaseUnavailableError)
+    async def _db_error(_request: Request, exc: DatabaseUnavailableError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": f"The {db.display_name} database is not reachable: {exc}"},
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled(_request: Request, exc: Exception) -> JSONResponse:  # pragma: no cover - safety net
+        log.exception("Unhandled error")
+        return JSONResponse(status_code=500, content={"detail": f"Internal server error: {type(exc).__name__}"})
+
+    app.include_router(router, prefix="/api/v1")
+    app.add_api_route("/health", health, methods=["GET"], include_in_schema=False)
+    return app
+
+
+def __getattr__(name: str):
+    """Allow ``uvicorn app.main:app`` by creating the app lazily on first access."""
+    if name == "app":
+        application = create_app()
+        globals()["app"] = application
+        return application
+    raise AttributeError(name)
