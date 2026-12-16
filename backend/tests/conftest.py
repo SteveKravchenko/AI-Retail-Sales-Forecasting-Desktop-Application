@@ -9,9 +9,12 @@ Environment variables that enable optional integration suites:
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +23,8 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "scripts"))
+
+from generate_sample_data import generate  # noqa: E402
 
 from app.services.llm_preprocessor import LlmPreprocessor  # noqa: E402
 
@@ -54,6 +59,26 @@ class FailingEncoder:
         raise RuntimeError("weights not available")
 
 
+@pytest.fixture(scope="session")
+def sample_rows() -> list[list[str]]:
+    return generate(date(2022, 1, 1), date(2024, 12, 31), seed=7)
+
+
+def rows_to_csv(rows: list[list[str]], header: list[str] | None = None) -> bytes:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        header or ["Order Date", "Product Name", "Product Category", "Units Sold", "Revenue ($)", "Store Notes"]
+    )
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8")
+
+
+@pytest.fixture(scope="session")
+def sample_csv(sample_rows) -> bytes:
+    return rows_to_csv(sample_rows)
+
+
 @pytest.fixture()
 def hashing_preprocessor() -> LlmPreprocessor:
     return LlmPreprocessor(HashingEncoder(), enabled=True)
@@ -74,3 +99,15 @@ def gpt2_preprocessor() -> LlmPreprocessor:
     if not pre.warmup():
         pytest.skip(f"GPT-2 could not be loaded: {pre.load_error}")
     return pre
+
+
+def monthly_csv(months: int, start: str = "2021-01-01", base: float = 1000.0, slope: float = 10.0) -> bytes:
+    """Small monthly CSV with trend + yearly seasonality."""
+    import pandas as pd
+
+    idx = pd.date_range(start, periods=months, freq="MS")
+    lines = ["Date,Sales"]
+    for i, ts in enumerate(idx):
+        value = base + slope * i + 150 * np.sin(2 * np.pi * (ts.month - 1) / 12)
+        lines.append(f"{ts:%Y-%m-%d},{value:.0f}")
+    return ("\n".join(lines) + "\n").encode()
