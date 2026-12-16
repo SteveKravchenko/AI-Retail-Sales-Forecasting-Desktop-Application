@@ -1,0 +1,4 @@
+# GPT-2 preprocessing (optional: the service falls back to rule-based preprocessing without these)
+# CPU-only PyTorch is sufficient:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.2
+transformers>=4.40
