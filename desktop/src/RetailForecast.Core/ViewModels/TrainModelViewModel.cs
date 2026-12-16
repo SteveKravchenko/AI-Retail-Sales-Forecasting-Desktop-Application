@@ -18,7 +18,7 @@ public sealed partial class TrainModelViewModel : PageViewModel
 {
     public static readonly IReadOnlyList<Option<string>> SeasonalityOptions =
     [
-        new("auto", "Automatic (best of additive / multiplicative)"),
+        new("auto", "Automatic (best fit)"),
         new("additive", "Additive"),
         new("multiplicative", "Multiplicative"),
     ];

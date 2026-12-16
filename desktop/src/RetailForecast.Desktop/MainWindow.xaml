@@ -15,6 +15,8 @@
         AutomationProperties.AutomationId="MainWindow">
     <Window.Resources>
         <DataTemplate DataType="{x:Type vm:DashboardViewModel}"><views:DashboardView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:UploadViewModel}"><views:UploadView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:TrainModelViewModel}"><views:TrainModelView /></DataTemplate>
     </Window.Resources>
 
     <Grid>
