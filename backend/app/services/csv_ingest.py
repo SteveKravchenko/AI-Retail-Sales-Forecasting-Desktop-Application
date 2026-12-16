@@ -20,6 +20,7 @@ import io
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -254,31 +255,117 @@ def sniff_delimiter(text: str) -> str:
         return best if counts[best] else ","
 
 
-def read_csv_bytes(data: bytes) -> tuple[pd.DataFrame, str, str]:
+@dataclass
+class CsvTable:
+    """The text cells of an uploaded file, before any value is interpreted."""
+
+    frame: pd.DataFrame
+    delimiter: str
+    encoding: str
+    dropped_lines: list[int] = field(default_factory=list)  # rows with too many values to place safely
+
+
+def read_csv_bytes(data: bytes) -> CsvTable:
     if not data or not data.strip():
         raise CsvValidationError("The uploaded file is empty.")
     if b"\x00" in data[:4096]:
         raise CsvValidationError("The uploaded file looks like a binary file, not a CSV text file.")
     text, encoding = decode_bytes(data)
     delimiter = sniff_delimiter(text)
-    try:
-        frame = pd.read_csv(
-            io.StringIO(text),
-            sep=delimiter,
-            dtype=str,
-            keep_default_na=False,
-            skipinitialspace=True,
-            skip_blank_lines=True,
-            on_bad_lines="skip",
-            engine="python",
-        )
-    except (pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-        raise CsvValidationError(f"Could not parse the CSV file: {exc}") from exc
-    frame.columns = _dedupe_headers([str(c).strip() for c in frame.columns])
-    frame = frame.loc[~(frame.apply(lambda col: col.str.strip()) == "").all(axis=1)].reset_index(drop=True)
-    if frame.empty:
+    header, rows, long_rows = _read_rows(text, delimiter)
+    columns = _dedupe_headers(header)
+    if not rows and not long_rows:
         raise CsvValidationError("The CSV file has a header row but no data rows.")
-    return frame, delimiter, encoding
+    frame = pd.DataFrame([cells for _, cells in rows], columns=columns, dtype=str)
+    dropped: list[int] = []
+    if long_rows:
+        repair = _RowRepair(frame, delimiter)
+        for line, cells in long_rows:
+            repaired = repair(cells)
+            if repaired is None:
+                dropped.append(line)
+            else:
+                rows.append((line, repaired))
+        if not rows:
+            raise CsvValidationError(
+                "Every row has more values than the header has columns. Put quotes around text that contains "
+                f"'{delimiter}', or check that the header names every column."
+            )
+        rows.sort(key=lambda row: row[0])
+        frame = pd.DataFrame([cells for _, cells in rows], columns=columns, dtype=str)
+    return CsvTable(frame, delimiter, encoding, dropped)
+
+
+NumberedRow = tuple[int, list[str]]  # line number in the file, cells
+
+
+def _read_rows(text: str, delimiter: str) -> tuple[list[str], list[NumberedRow], list[NumberedRow]]:
+    """Split the file into its header, the rows that fit it and the rows with too many values."""
+    reader = csv.reader(io.StringIO(text, newline=None), delimiter=delimiter, skipinitialspace=True)
+    header: list[str] | None = None
+    rows: list[NumberedRow] = []
+    long_rows: list[NumberedRow] = []
+    try:
+        for cells in reader:
+            if not any(cell.strip() for cell in cells):
+                continue
+            if header is None:
+                header = [cell.strip() for cell in cells]
+                continue
+            width = len(header)
+            while len(cells) > width and not cells[-1].strip():
+                cells.pop()  # spreadsheets often end every line with extra delimiters
+            if len(cells) > width:
+                long_rows.append((reader.line_num, cells))
+            else:
+                rows.append((reader.line_num, cells + [""] * (width - len(cells))))
+    except csv.Error as exc:
+        raise CsvValidationError(
+            f"Could not read the CSV file at line {reader.line_num}: {exc}. Check for a quote that is never closed."
+        ) from exc
+    return header or [], rows, long_rows
+
+
+class _RowRepair:
+    """Puts a value that was split by an unquoted delimiter back together.
+
+    A row is repaired only when exactly one column can take the extra parts and still leave a number in every
+    number column and a date in every date column. Anything less certain is left out and reported.
+    """
+
+    def __init__(self, good_rows: pd.DataFrame, delimiter: str) -> None:
+        self._delimiter = delimiter
+        self._width = good_rows.shape[1]
+        self._kinds = [self._kind(good_rows[column]) for column in good_rows.columns]
+
+    @staticmethod
+    def _kind(column: pd.Series) -> str:
+        if numeric_parse_rate(column) >= 0.8:
+            return "number"
+        return "date" if date_parse_rate(column) >= 0.8 else "text"
+
+    def __call__(self, cells: list[str]) -> list[str] | None:
+        parts = len(cells) - self._width + 1
+        candidates = []
+        for i, kind in enumerate(self._kinds):
+            joiner = self._delimiter if kind == "number" else f"{self._delimiter} "
+            row = [*cells[:i], joiner.join(cells[i : i + parts]), *cells[i + parts :]]
+            if all(self._fits(value, k) for value, k in zip(row, self._kinds, strict=True)):
+                candidates.append(row)
+        return candidates[0] if len(candidates) == 1 else None
+
+    @staticmethod
+    def _fits(value: str, kind: str) -> bool:
+        if kind == "text" or not value.strip():
+            return True
+        return not np.isnan(_parse_number(value)) if kind == "number" else _is_date(value.strip())
+
+
+@lru_cache(maxsize=10_000)
+def _is_date(value: str) -> bool:
+    # Only the listed formats count: free-form parsing would accept "2024-01-02, 6" as six o'clock.
+    parsed, fmt = parse_dates(pd.Series([value]))
+    return fmt in DATE_FORMATS and bool(parsed.notna().all())
 
 
 def _dedupe_headers(headers: list[str]) -> list[str]:
@@ -568,10 +655,16 @@ def parse_sales_csv(
     preprocessor: LlmPreprocessor | None = None,
     overrides: dict[str, str] | None = None,
 ) -> ParsedSales:
-    raw, delimiter, encoding = read_csv_bytes(data)
+    table = read_csv_bytes(data)
+    raw = table.frame
     mapping, methods = detect_column_mapping(raw, preprocessor, overrides)
     warnings: list[str] = []
-    total = len(raw)
+    total = len(raw) + len(table.dropped_lines)
+    if table.dropped_lines:
+        warnings.append(
+            f"{len(table.dropped_lines)} row(s) skipped because they have more values than the header has columns, "
+            f"usually from '{table.delimiter}' inside text without quotes (first one: line {table.dropped_lines[0]})."
+        )
 
     dates, date_format = parse_dates(raw[mapping["date"]])
     if day_order := day_order_warning(raw[mapping["date"]], date_format):
@@ -618,6 +711,6 @@ def parse_sales_csv(
         rejected_rows=total - len(clean),
         warnings=warnings,
         date_format=date_format,
-        delimiter=delimiter,
-        encoding=encoding,
+        delimiter=table.delimiter,
+        encoding=table.encoding,
     )
