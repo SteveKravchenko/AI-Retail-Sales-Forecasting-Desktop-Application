@@ -1,0 +1,229 @@
+# REST API
+
+The forecasting service exposes a JSON API under `/api/v1`. The desktop app is its only client in production, but
+the API is complete enough to script uploads and forecasts. While the service runs, interactive documentation
+(OpenAPI / Swagger UI) is available at `http://127.0.0.1:8000/docs`.
+
+- Field names are `snake_case`. Dates are ISO `YYYY-MM-DD`, and months are the first day of the month.
+- Errors return an HTTP status and `{"detail": "message"}`. For invalid request bodies (422), `detail` is FastAPI's
+  list of validation errors.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | [`/health`](#get-health) | Service, database and GPT-2 status |
+| POST | [`/datasets`](#post-datasets) | Upload a CSV |
+| GET | `/datasets` | List datasets (newest first) |
+| GET | `/datasets/{id}` | Dataset details incl. column mapping, preprocessing summary, warnings |
+| GET | [`/datasets/{id}/monthly?scope=`](#get-datasetsidmonthly) | Monthly series for all products (`scope=`) or one category |
+| DELETE | `/datasets/{id}` | Delete a dataset with its models and forecasts |
+| POST | [`/models/train`](#post-modelstrain) | Train a model |
+| GET | `/models?dataset_id=` | List models |
+| GET | `/models/{id}` | Model details |
+| DELETE | `/models/{id}` | Delete a model and its forecasts |
+| POST | [`/forecasts`](#post-forecasts) | Generate a forecast |
+| GET | `/forecasts?dataset_id=&limit=50&offset=0` | Forecast history (`{"items": [...], "total": n}`) |
+| GET | `/forecasts/{id}` | Forecast with points, model metrics and recent history |
+| GET | [`/forecasts/{id}/export.csv`](#get-forecastsidexportcsv) | Forecast as CSV |
+| DELETE | `/forecasts/{id}` | Delete a forecast |
+| GET / PUT | [`/settings`](#get--put-settings) | Server-side settings |
+| GET | `/dashboard/summary` | Counts and the latest dataset, model and forecast |
+| POST | [`/preprocessing/classify-notes`](#post-preprocessingclassify-notes) | Classify store notes with GPT-2 |
+
+## GET /health
+
+```json
+{
+  "status": "ok",
+  "version": "1.0.0",
+  "app_name": "Retail Sales Forecasting",
+  "database": { "connected": true, "engine": "MySQL", "version": "8.0.46", "error": null },
+  "llm": { "enabled": true, "engine": "gpt2", "model": "models/gpt2", "loaded": true, "error": null },
+  "forecasting_engine": "prophet",
+  "prophet_version": "1.6.0",
+  "server_time": "2026-12-16T14:36:37.268943Z"
+}
+```
+
+`/health` answers 200 whenever the service runs. When MySQL cannot be reached, `status` is `"degraded"` and
+`database.connected` is `false`, with the reason in `error`. `llm.engine` is `"lexicon"` when GPT-2 is switched off
+or could not be loaded.
+
+## POST /datasets
+
+`multipart/form-data` with:
+
+| Field | Required | Description |
+|---|---|---|
+| `file` | yes | `.csv`, `.tsv` or `.txt`, up to `RSF_MAX_UPLOAD_MB` (50 MB) |
+| `name` | no | Display name (default: file name without extension) |
+| `column_mapping` | no | JSON object overriding detection, e.g. `{"date": "Day", "units": "Qty"}` |
+
+```bash
+curl -F "file=@sample-data/historical_sales_data.csv" http://127.0.0.1:8000/api/v1/datasets
+```
+
+Returns `201` with the dataset details:
+
+```json
+{
+  "id": 1,
+  "name": "historical_sales_data",
+  "original_filename": "historical_sales_data.csv",
+  "size_bytes": 2171519,
+  "row_count": 40907,
+  "rejected_rows": 6,
+  "product_count": 28,
+  "category_count": 6,
+  "date_min": "2021-01-01",
+  "date_max": "2024-12-31",
+  "total_units": 992743.0,
+  "month_count": 48,
+  "created_at": "2026-12-16T14:32:25",
+  "column_mapping": { "date": "Order Date", "units": "Units Sold", "revenue": "Revenue ($)", "...": "..." },
+  "preprocessing": { "engine": "gpt2", "...": "column detection, category merges, note labels" },
+  "warnings": ["3 row(s) skipped because the date could not be parsed.", "..."],
+  "categories": ["Apparel", "Electronics", "..."]
+}
+```
+
+Errors: `422` when the file cannot be parsed, has no date or units column, or is not a CSV/TSV/TXT file; `413` when
+it is too large.
+
+## GET /datasets/{id}/monthly
+
+```json
+{
+  "dataset_id": 1,
+  "scope": "",
+  "points": [
+    { "month": "2021-02-01", "units": 11147.0, "revenue": 221277.0, "record_count": 784,
+      "promo_intensity": 0.045918, "disruption_intensity": 0.0, "holiday_intensity": 0.178571 }
+  ]
+}
+```
+
+The intensities are the share of the month's records whose store note GPT-2 classified as that event.
+
+## POST /models/train
+
+```json
+{
+  "dataset_id": 1,
+  "scope": "",
+  "use_llm_features": true,
+  "holdout_months": null,
+  "seasonality_mode": "auto",
+  "changepoint_prior_scale": 0.05,
+  "engine": "auto"
+}
+```
+
+Only `dataset_id` is required. `scope` is `""` for all products or a category name. `use_llm_features` defaults to
+the server setting. `holdout_months` (1 to 24) defaults to up to 6 months. `seasonality_mode` is `auto`, `additive` or
+`multiplicative`. `engine` is `auto`, `prophet` or `seasonal_trend`.
+
+Returns `201`:
+
+```json
+{
+  "id": 1,
+  "dataset_id": 1,
+  "scope": "",
+  "engine": "prophet",
+  "status": "trained",
+  "use_llm_features": true,
+  "metrics": {
+    "accuracy": 97.36, "mape": 2.645, "smape": 2.594, "mae": 713.491, "rmse": 829.16,
+    "holdout_months": 6,
+    "baseline": { "accuracy": 96.53, "mape": 3.465, "mae": 964.44, "rmse": 1126.98, "smape": 3.38 },
+    "llm_improvement_pct": 23.67,
+    "candidates": [
+      { "seasonality_mode": "additive", "use_llm_features": true, "mape": 4.185, "smape": 4.278 },
+      { "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 2.645, "smape": 2.594 },
+      { "seasonality_mode": "additive", "use_llm_features": false, "mape": 4.485, "smape": 4.568 },
+      { "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 3.465, "smape": 3.38 }
+    ],
+    "regressors": ["promo_intensity", "disruption_intensity"]
+  },
+  "params": { "seasonality_mode": "multiplicative", "interval_width": 0.8, "holdout_months": 6, "...": "..." },
+  "training_start": "2021-01-01",
+  "training_end": "2024-12-01",
+  "training_months": 48,
+  "duration_ms": 921,
+  "warnings": []
+}
+```
+
+`422` when the dataset or category has fewer than 6 months of history.
+
+## POST /forecasts
+
+```json
+{ "dataset_id": 1, "scope": "", "start_year": 2025, "start_month": 1, "horizon_months": 12 }
+```
+
+`horizon_months` must be 3, 6 or 12. The newest model for the dataset and scope is used, or pass `model_id` for a
+specific one. The start month must not be before the training data, nor more than a few years beyond it.
+
+Returns `201`:
+
+```json
+{
+  "id": 3,
+  "dataset_id": 1,
+  "model_id": 1,
+  "scope": "",
+  "start_month": "2025-01-01",
+  "end_month": "2025-12-01",
+  "horizon_months": 12,
+  "total_predicted": 334659.0,
+  "engine": "prophet",
+  "accuracy": 97.36,
+  "mape": 2.645,
+  "points": [
+    { "month": "2025-01-01", "predicted": 19224.0, "lower": 18910.0, "upper": 19538.0, "actual": null }
+  ],
+  "model_metrics": { "...": "as in /models/train" },
+  "history": [ { "month": "2024-01-01", "units": 16914.0 } ]
+}
+```
+
+`actual` is filled in when the dataset contains sales for that month. This lets you compare a back-dated forecast
+with what really happened.
+
+## GET /forecasts/{id}/export.csv
+
+```
+Month,Predicted Sales (Units),Lower Bound,Upper Bound,Actual Sales (Units)
+2025-01,19224,18910,19538,
+2025-02,18768,18449,19049,
+```
+
+## GET / PUT /settings
+
+```json
+{ "llm_enabled": true, "default_horizon_months": 3, "interval_width": 0.8, "history_months_in_chart": 12 }
+```
+
+`PUT` accepts any subset of these fields. `interval_width` must be between 0.5 and 0.99 and applies to models trained
+afterwards. `history_months_in_chart` (3 to 60) is the number of history months included in forecast responses.
+
+## POST /preprocessing/classify-notes
+
+Classifies store notes without uploading a file. This is useful to see what GPT-2 makes of your notes.
+
+```json
+{ "notes": ["Spring clearance -30%", "Out of stock, DC delayed", "Black Friday weekend", "Price check completed"] }
+```
+
+```json
+{
+  "engine": "gpt2",
+  "results": [
+    { "note": "Spring clearance -30%", "label": "promotion", "confidence": 0.95, "source": "lexicon+gpt2" },
+    { "note": "Out of stock, DC delayed", "label": "disruption", "confidence": 0.95, "source": "lexicon+gpt2" },
+    { "note": "Black Friday weekend", "label": "promotion", "confidence": 0.8, "source": "lexicon+gpt2" },
+    { "note": "Price check completed", "label": "other", "confidence": 0.6, "source": "gpt2" }
+  ]
+}
+```

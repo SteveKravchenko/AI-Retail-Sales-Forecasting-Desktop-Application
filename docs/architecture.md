@@ -1,0 +1,178 @@
+# Architecture
+
+Retail Sales Forecasting has two processes: a WPF desktop client and a local Python service. They talk over HTTP on
+`127.0.0.1`. Machine learning lives in Python, where Prophet and GPT-2 are at home, and the user interface lives in
+.NET, which gives a native Windows experience. MySQL holds everything that must survive a restart.
+
+```mermaid
+flowchart LR
+    subgraph PC["Windows PC"]
+        subgraph Desktop["RetailSalesForecasting.exe (.NET 8 WPF)"]
+            Views["Views & themes"] --> VMs["View models<br/>(RetailForecast.Core)"]
+            VMs --> Client["ForecastApiClient"]
+            VMs --> Export["Exporters<br/>xlsx / csv / png / pdf"]
+            Manager["BackendProcessManager"]
+        end
+        subgraph Service["RetailForecastApi.exe (Python / FastAPI)"]
+            API["REST API /api/v1"] --> Ingest["CSV ingestion"]
+            Ingest --> GPT2["GPT-2 preprocessing"]
+            API --> Train["Model training<br/>(Prophet, back-testing)"]
+            API --> Forecast["Forecasting"]
+        end
+        Manager -- "starts / stops" --> Service
+        Client -- "HTTP JSON" --> API
+    end
+    Service -- "SQLAlchemy / PyMySQL" --> DB[("MySQL 8")]
+```
+
+## Desktop client
+
+| Project | Responsibility |
+|---|---|
+| `RetailForecast.Core` (`net8.0`) | API client, settings, backend launcher, status, view models, chart builder (OxyPlot), exporters (ClosedXML, SkiaSharp). No WPF references, so the whole library is unit tested on Linux. |
+| `RetailForecast.Desktop` (`net8.0-windows`) | WPF views, light/dark resource dictionaries, icon geometries, controls (month picker, drop-down button), converters, Windows services (file dialogs, DPAPI, theme switching). |
+
+**MVVM.** Each sidebar page is a view model implementing `IPageViewModel`: Dashboard, Upload, TrainModel, Forecast,
+History, Settings and About. `MainWindow` maps each one to its view with a `DataTemplate`. `MainViewModel` owns
+navigation, the *Ready* indicator, the footer status and a health check every 15 seconds. The view models share a
+`Workspace` (datasets, active dataset and model, forecast options) and a `StatusService` (busy state and the
+footer message; success messages clear themselves, errors stay).
+
+**Dependency injection.** `App.xaml.cs` builds a `Microsoft.Extensions.DependencyInjection` container. Every
+Windows-specific piece sits behind an interface (`IDialogService`, `IThemeService`, `ISecretProtector`,
+`IShellService`), so tests can swap them for fakes.
+
+**Starting the service.** `BackendProcessManager.EnsureRunningAsync` first checks whether a service already answers
+at the configured URL. If none does, it looks for `backend\RetailForecastApi.exe` next to the app, or, in a
+development checkout, `backend/run_server.py` in a parent folder. It starts that process hidden and redirects its
+output to `backend-console.log`, then polls `/api/v1/health` until the service is ready (90 s timeout, failing early
+if the process exits). It passes `RSF_DATA_DIR`, turns on GPT-2 warm-up and, when the user enabled it, passes the
+MySQL connection from Settings, decrypting the password with DPAPI. The process is stopped when the app exits. A
+named mutex keeps a second copy of the app from starting another service.
+
+**Themes.** `Light.xaml` and `Dark.xaml` define the same `Color.*` and `Brush.*` keys. Views use
+`DynamicResource`, so switching themes swaps one merged dictionary at run time. The chart is rebuilt with the
+matching palette, and the window title bar follows through `DwmSetWindowAttribute`. A unit test checks that both
+themes define exactly the same keys.
+
+## Forecasting service
+
+```
+backend/app/
+  main.py               create_app(): logging, database, GPT-2 preprocessor, routes, error handlers
+  config.py             Settings (RSF_* environment variables / .env)
+  api/routes.py         REST endpoints (see api.md)
+  services/
+    csv_ingest.py       encoding, delimiter, header mapping, date/number parsing, validation
+    llm_preprocessor.py GPT-2 encoder, column mapping, category merging, note classification
+    dataset_service.py  upload pipeline -> sales_records + monthly_sales
+    forecasting.py      Prophet engine, seasonal-trend fallback, back-testing, model selection
+    model_service.py    training orchestration and persistence
+    forecast_service.py forecast generation and history
+    settings_service.py server-side settings stored in MySQL
+  models.py             SQLAlchemy ORM (MySQL 8, also SQLite for tests)
+```
+
+### Upload pipeline
+
+```mermaid
+flowchart TD
+    A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, cp1252, Latin-1)"]
+    B --> C["Sniff delimiter<br/>, ; tab |"]
+    C --> D["Map headers to fields<br/>synonyms → fuzzy match → GPT-2 similarity,<br/>checked against column contents"]
+    D --> E["Parse dates and numbers<br/>(ISO/US/EU, currencies, separators)"]
+    E --> F["Drop invalid rows<br/>(counted as warnings)"]
+    F --> G["GPT-2: merge category spellings"]
+    F --> H["GPT-2: classify store notes<br/>promotion / disruption / holiday / other"]
+    G --> I["sales_records"]
+    H --> I
+    I --> J["monthly_sales per scope<br/>units, revenue, promo_intensity, disruption_intensity"]
+```
+
+### GPT-2 preprocessing
+
+GPT-2 is used as a **semantic text encoder**, not as a text generator. Each short text (a header, a category label,
+a store note) is embedded as the mean of the hidden states of GPT-2's middle layers (6 to 8). Raw GPT-2 vectors are
+dominated by a few dimensions, so they are standardised against a reference corpus of retail phrases before cosine
+similarity is used. The embeddings drive three steps:
+
+1. **Column mapping.** Headers with no dictionary match (for example "Qty Shipped" or "Txn Day") are compared with
+   descriptions of the canonical fields.
+2. **Category normalisation.** Labels are first grouped by a normalised key (case, punctuation, "&" vs "and",
+   plurals). Then abbreviations, typos and semantic near-duplicates ("Electronics", "ELEC.", "electronic") are
+   merged using GPT-2 similarity and character overlap. Each group is shown under its most frequent spelling.
+3. **Store-note events.** Notes are scored against prototype phrases for each event type. A deterministic retail
+   lexicon is combined with the GPT-2 scores, with margins to avoid false positives on neutral notes.
+
+The share of each month's records flagged as promotion or disruption becomes `promo_intensity` and
+`disruption_intensity` in `monthly_sales`. If `torch`, `transformers` or the weights are missing, the service logs
+why and uses the lexicon alone, so uploads never fail because of GPT-2.
+
+### Training and model selection
+
+```mermaid
+flowchart LR
+    S["Monthly series<br/>(gaps filled with 0)"] --> H["Split: train / hold-out<br/>(last ≤ 6 months)"]
+    H --> C1["additive"]
+    H --> C2["multiplicative"]
+    H --> C3["additive + GPT-2 regressors"]
+    H --> C4["multiplicative + GPT-2 regressors"]
+    C1 & C2 & C3 & C4 --> M["Score each on hold-out (MAPE)"]
+    M --> B["Best configuration"]
+    B --> R["Refit on full history → trained_models"]
+```
+
+- Each candidate is a Prophet model with yearly seasonality (fewer Fourier terms, or none, for short histories), no
+  weekly or daily seasonality, and changepoint prior 0.05. With GPT-2 features on, the
+  two intensities are added as extra regressors.
+- Every candidate is scored on the same hold-out window. The lowest MAPE wins, and GPT-2 features win ties.
+  The best configuration *without* GPT-2 features is stored as the `baseline`, so the app can show how much the
+  preprocessing helped (`llm_improvement_pct`).
+- For future months, `promo_intensity` follows each calendar month's historical average, because promotions are
+  largely seasonal and planned. `disruption_intensity` is assumed to be zero.
+- The fitted model is serialised with `prophet.serialize.model_to_json` and stored in MySQL, so forecasts need no
+  retraining. If Prophet cannot fit a series, a small seasonal-trend regression is used instead and a warning is
+  recorded.
+
+On the sample data, the selected model (multiplicative + GPT-2 features) reaches a hold-out MAPE of 2.65%, against
+3.47% for the best model without GPT-2 features: a 23.7% lower error.
+
+### Forecasting
+
+`POST /forecasts` loads the newest model for the dataset and scope (or a given `model_id`) and predicts the
+requested months with the model's prediction interval. Predictions are clipped at zero, rounded to whole units
+and stored as `forecasts` and `forecast_points`. When a forecast is read back, the service adds the latest months of
+history from `monthly_sales`, so the chart can be redrawn.
+
+## Database
+
+```mermaid
+erDiagram
+    datasets ||--o{ sales_records : contains
+    datasets ||--o{ monthly_sales : "aggregated into"
+    datasets ||--o{ trained_models : "trains"
+    trained_models ||--o{ forecasts : "produces"
+    datasets ||--o{ forecasts : ""
+    forecasts ||--o{ forecast_points : "has"
+    app_settings
+```
+
+| Table | Contents |
+|---|---|
+| `datasets` | One row per upload: file details, row counts, period, column mapping, preprocessing summary (JSON), warnings |
+| `sales_records` | Clean rows: date, product, normalised category, units, revenue, note, GPT-2 event label and confidence |
+| `monthly_sales` | Monthly totals per dataset and scope ('' = all products, or a category) with the event intensities |
+| `trained_models` | Serialised model, parameters, metrics (incl. candidates and baseline), regressor profile |
+| `forecasts` / `forecast_points` | Forecast header (period, horizon, total, accuracy) and one row per month with bounds |
+| `app_settings` | Server-side settings (GPT-2 on/off, defaults) as key/value pairs |
+
+Deleting a dataset cascades to its records, monthly series, models and forecasts. The SQLAlchemy models create the
+schema automatically. `backend/sql/schema.mysql.sql` is the same schema as hand-written DDL.
+
+## Error handling
+
+Service errors are returned as `{"detail": "..."}` with a meaningful HTTP status: 404 for something that does not
+exist, 409 for a conflict, 413 for a file that is too large, 422 for an unreadable CSV, invalid options or not enough
+history, and 503 when the database is unavailable. The desktop client shows `detail` in the footer and, for
+actions the user started, in a message box. Unexpected exceptions in the desktop app are logged to
+`desktop.log` and shown once, without closing the app.

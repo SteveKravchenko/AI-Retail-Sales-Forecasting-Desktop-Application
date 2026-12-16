@@ -1,0 +1,186 @@
+# User guide
+
+Retail Sales Forecasting turns a CSV export of past sales into a monthly sales forecast. This guide walks through
+every page of the application. Installing it is covered in [Installation](installation.md).
+
+- [The window](#the-window)
+- [Dashboard](#dashboard)
+- [Preparing your CSV](#preparing-your-csv)
+- [Upload CSV](#upload-csv)
+- [Train Model](#train-model)
+- [Generate Forecast](#generate-forecast)
+- [Forecast History](#forecast-history)
+- [Settings](#settings)
+- [About](#about)
+- [Troubleshooting](#troubleshooting)
+
+## The window
+
+The **sidebar** on the left switches between pages. At its bottom you find your user menu (settings, theme, about,
+exit) and the **Ready** indicator, which shows what the app is doing while it uploads, trains or forecasts.
+
+The **footer** shows:
+
+- the application version on the left;
+- the database connection in the middle. **MySQL Connected** with a green dot means everything is ready.
+  **MySQL Disconnected** means the forecasting service is running but cannot reach the database, and
+  **Service Offline** means the service is not running (see [Troubleshooting](#troubleshooting));
+- the result of the last action on the right, for example *Forecast generated successfully*.
+
+The app starts the forecasting service in the background when it opens and stops it when you close the app.
+Loading GPT-2 takes a few seconds the first time.
+
+## Dashboard
+
+![Dashboard](images/dashboard-light.png)
+
+The dashboard is the quickest way from a file to a forecast:
+
+1. **Upload Sales Data:** drag a `.csv` file onto the dashed area or click **Upload CSV File**. The uploaded file
+   appears below with its size, rows, period and number of categories. The trash icon deletes it.
+2. **Forecast Options:** choose the **Start Year**, **Start Month** and **Forecast Duration**: 3 months (quarter),
+   6 months (half-year) or 12 months (year). The start defaults to the month after your latest sales data.
+3. **Actions:** **Train Model** trains a model on the uploaded data. **Generate Forecast** creates the forecast and
+   opens the results, training a model first if there is none yet.
+
+The sun/moon icon in the top-right corner switches between the light and dark themes.
+
+## Preparing your CSV
+
+Any export with one row per sale or per product per day/week/month works. Column names do not have to match exactly:
+the service recognises common names, and GPT-2 matches unusual headers by meaning. It also checks the contents of
+each column, so a column named "Day" full of numbers is not mistaken for dates.
+
+| Field | Required | Recognised names (examples) |
+|---|---|---|
+| Date | yes | date, order date, sale date, transaction date, txn date, invoice date, day, month, period |
+| Units sold | yes | units, units sold, qty, quantity, quantity sold, sold |
+| Revenue | no | revenue, sales amount, amount, total, net sales, gross sales, turnover |
+| Product | no | product, product name, item, sku, article, item description |
+| Category | no | category, product category, department, dept, class, product group, segment |
+| Notes | no | notes, comments, remarks, store notes, event, events |
+
+The parser accepts:
+
+- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings;
+- `,` `;` tab or `|` as the delimiter;
+- ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
+- currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
+
+Rows that cannot be read, such as a missing or invalid date or a non-numeric quantity, are skipped and counted in the
+upload's warnings. At least **6 months** of history are needed to train a model, and 2 years or more give better
+seasonality. Files can be up to 50 MB.
+
+**Store notes** help the forecast. Short free-text remarks such as "Spring clearance -30%", "Out of stock, DC
+delayed" or "Black Friday weekend" are classified by GPT-2 as promotions, disruptions or holidays, and the model
+learns how much they move sales.
+
+The bundled `sample-data\historical_sales_data.csv` (installed in the application folder) is a realistic 4-year
+example with 28 products, 6 categories, inconsistent category spellings and store notes.
+
+## Upload CSV
+
+![Upload CSV](images/upload-csv.png)
+
+This page lists every uploaded dataset with its rows, months, categories and period. **Upload CSV File** adds
+another one. Select a dataset to see what preprocessing found:
+
+- **Detected columns:** which CSV column was used for each field, and how it was recognised (header name, GPT-2
+  similarity or column contents).
+- **Merged categories:** spelling variants that GPT-2 and the lexicon merged into one category.
+- **Store notes classified by GPT-2:** how many notes were promotions, disruptions, holidays or other, with examples.
+- **Warnings:** rows that were skipped and why.
+
+**Set as active** chooses the dataset used by the Train Model and Generate Forecast pages. **Delete** removes the
+dataset together with its models and forecasts.
+
+## Train Model
+
+![Train Model](images/train-model.png)
+
+| Option | Meaning |
+|---|---|
+| Dataset | The sales data to learn from |
+| Products | All products, or one category (each scope has its own model) |
+| Seasonality | **Automatic (best fit)** tries additive and multiplicative yearly seasonality and keeps the better one |
+| Test on last | How many recent months are held back to measure accuracy. Automatic uses up to 6 |
+| Use GPT-2 event features | Adds the monthly promotion and disruption intensities from store notes as model inputs |
+
+**Train Model** back-tests every configuration on the held-back months, then retrains the best one on all data.
+The results show:
+
+- **Accuracy** (100% − MAPE), **MAPE** (mean absolute percentage error), **MAE** and **RMSE** on the hold-out
+  months. MAE and RMSE are in units per month;
+- **GPT-2 preprocessing impact:** how much the event features reduced the error compared with the best model
+  without them. If they did not help for your data, the app says so and uses sales history only;
+- **Configurations compared:** each candidate and its MAPE, with the selected one marked;
+- **Saved models:** earlier models for the dataset, which can be deleted.
+
+Forecasts always use the newest model for the chosen dataset and products.
+
+## Generate Forecast
+
+![Forecast Results](images/forecast-results-dark.png)
+
+1. Pick the **Start Month** (click it to open a month grid with year arrows), the **Duration** (3, 6 or 12 months)
+   and the **Products** (all, or one category).
+2. Click **Generate**.
+
+The **Sales Forecast** chart shows recent history as a solid blue line and the forecast as a dashed green line,
+with the prediction interval shaded. The number of history months shown can be changed in Settings. The table
+below lists the predicted units for each month. Hover over a row to see its prediction interval.
+
+**Export** saves the forecast as:
+
+| Format | Contents |
+|---|---|
+| Excel (.xlsx) | *Forecast* sheet (details, then month, predicted, lower and upper bounds, actual) and *History* sheet |
+| CSV | The same table, for other tools |
+| PNG | The chart as an image |
+| PDF | A one-page report with the summary, chart and table |
+
+The main button exports to Excel; the arrow next to it offers the other formats. After saving, the app offers to
+open the file.
+
+## Forecast History
+
+![Forecast History](images/forecast-history.png)
+
+Every generated forecast is stored in MySQL. The list shows when it was created, the dataset, products, period,
+duration, total predicted units and the model's accuracy. Type in the search box to filter by any of these.
+Double-click a forecast (or select it and click **Open**) to show it again on the Forecast Results page, where you
+can export it. **Delete** removes it.
+
+## Settings
+
+![Settings](images/settings.png)
+
+- **Appearance & forecasting:** theme (light or dark), default duration, prediction interval (80%, 90% or 95%;
+  applies to models trained afterwards), months of history shown in the chart, and whether GPT-2 preprocessing is
+  used for new uploads. When it is off, keyword rules are used instead.
+- **Forecasting service:** the service URL (default `http://127.0.0.1:8000/`) and whether the app starts the
+  service itself. You can also set a different service executable or a Python interpreter (developers only).
+  **Test connection** checks the service and database, **Restart service** restarts it, and **Open log folder**
+  shows the logs.
+- **MySQL database:** with *Use this connection when starting the service* switched on, the app passes these
+  connection details to the service instead of the ones chosen during installation. The password is encrypted for
+  your Windows account (DPAPI).
+
+**Save** applies the changes. A restart of the service is offered when a change needs one.
+**Reset to defaults** restores the original values.
+
+## About
+
+Shows the versions of the application, the forecasting service, Prophet, the preprocessing model and MySQL, and
+where the logs are.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Footer shows **Service Offline** | Open Settings → **Restart service**. If it still fails, read `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs\backend-console.log`. |
+| Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
+| "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
+| "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months. Use more history or choose *All products*. |
+| About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded. Forecasts still work using keyword rules. Check `backend.log` for the reason. |
+| Anything else | Logs are in `%LOCALAPPDATA%\RetailSalesForecasting\logs` (desktop) and `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs` (service). |
