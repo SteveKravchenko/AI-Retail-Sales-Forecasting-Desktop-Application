@@ -1,9 +1,10 @@
 ; Inno Setup script for Retail Sales Forecasting.
 ;
-; Built by installer\build.ps1, which stages the files first:
-;   artifacts\staging\desktop   self-contained WPF application (dotnet publish)
-;   artifacts\staging\backend   bundled forecasting service (PyInstaller one-folder build)
-;   artifacts\staging\models    GPT-2 weights (backend\scripts\download_gpt2.py)
+; Built by installer\build.ps1, which stages the files in a short folder (%TEMP%\rsf-build\staging by default,
+; passed in as StagingDir) because the compiler cannot read paths longer than 260 characters:
+;   staging\desktop   self-contained WPF application (dotnet publish)
+;   staging\backend   bundled forecasting service (PyInstaller one-folder build)
+;   staging\models    GPT-2 weights (backend\scripts\download_gpt2.py)
 ;
 ; Manual build:  iscc /DAppVersion=1.0.0 installer\RetailSalesForecasting.iss
 

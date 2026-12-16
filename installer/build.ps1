@@ -13,6 +13,9 @@
 
     Output: artifacts\installer\RetailSalesForecasting-Setup-<version>.exe
 
+    Files are staged in -WorkDir (a short folder under %TEMP% by default) because the installer compiler cannot
+    read paths longer than 260 characters, and the bundled Python packages nest deeply.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 1.0.0
 #>
@@ -20,6 +23,7 @@
 param(
     [string] $Version = '1.0.0',
     [string] $Python = 'python',
+    [string] $WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'rsf-build'),
     [switch] $SkipTests,
     [switch] $SkipInstaller
 )
@@ -29,7 +33,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $root = Split-Path $PSScriptRoot -Parent
 $artifacts = Join-Path $root 'artifacts'
-$staging = Join-Path $artifacts 'staging'
+$staging = Join-Path $WorkDir 'staging'
 $venv = Join-Path $artifacts 'venv'
 
 function Invoke-Step([string] $Title, [scriptblock] $Action) {
@@ -80,16 +84,16 @@ Invoke-Step 'Bundle the service with PyInstaller' {
     Push-Location (Join-Path $root 'backend')
     try {
         & $venvPython -m PyInstaller packaging\RetailForecastApi.spec --noconfirm --clean `
-            --distpath (Join-Path $artifacts 'pyinstaller\dist') --workpath (Join-Path $artifacts 'pyinstaller\work')
+            --distpath (Join-Path $WorkDir 'pyinstaller\dist') --workpath (Join-Path $WorkDir 'pyinstaller\work')
         Assert-ExitCode 'PyInstaller'
     }
     finally { Pop-Location }
-    Copy-Item (Join-Path $artifacts 'pyinstaller\dist\RetailForecastApi') (Join-Path $staging 'backend') -Recurse
+    Copy-Item (Join-Path $WorkDir 'pyinstaller\dist\RetailForecastApi') (Join-Path $staging 'backend') -Recurse
 }
 
 Invoke-Step 'Smoke test the bundled service' {
     $exe = Join-Path $staging 'backend\RetailForecastApi.exe'
-    $data = Join-Path $artifacts 'smoke-data'
+    $data = Join-Path $WorkDir 'smoke-data'
     $env:RSF_DATABASE_URL = 'sqlite:///' + ($data -replace '\\', '/') + '/smoke.db'
     $env:RSF_LLM_ENABLED = 'false'
     $env:RSF_DATA_DIR = $data
@@ -117,6 +121,15 @@ Invoke-Step 'Download GPT-2 weights' {
 if ($SkipInstaller) {
     Write-Host "Staged files are in $staging (installer skipped)."
     return
+}
+
+Invoke-Step 'Check staged path lengths' {
+    # The installer is compiled from $staging; installed paths are shorter (C:\Program Files\Retail Sales Forecasting).
+    $longest = Get-ChildItem $staging -Recurse -File | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1
+    Write-Host ("Longest staged path: {0} characters" -f $longest.FullName.Length)
+    if ($longest.FullName.Length -ge 250) {
+        throw "Staged path too long for the installer compiler ($($longest.FullName.Length) characters): $($longest.FullName). Use a shorter -WorkDir."
+    }
 }
 
 Invoke-Step 'Compile the installer' {

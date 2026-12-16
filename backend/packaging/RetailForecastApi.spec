@@ -80,6 +80,11 @@ a = Analysis(  # noqa: F821
     noarchive=False,
 )
 
+# CmdStan's TBB source tree (headers, docs, build scripts) is only needed to compile new Stan models. Prophet runs
+# its prebuilt model with the TBB runtime in stan/lib/stan_math/lib/tbb, so leave the sources out: they add 600
+# files whose deeply nested paths exceed the 260-character limit of the installer compiler.
+a.datas = [entry for entry in a.datas if "tbb_2020" not in entry[0].replace("\\", "/")]
+
 pyz = PYZ(a.pure)  # noqa: F821
 
 exe = EXE(  # noqa: F821
