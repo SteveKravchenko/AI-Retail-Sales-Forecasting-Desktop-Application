@@ -101,12 +101,18 @@ public static class ForecastChartBuilder
             IsZoomEnabled = false,
             MajorStep = Math.Max(1, (int)Math.Ceiling(months.Count / 14.0)),
             Angle = months.Count > 16 ? -35 : 0,
+
+            // Half a month of padding on both sides so the first and last markers are not clipped.
+            Minimum = -0.5,
+            Maximum = months.Count - 0.5,
         };
         model.Axes.Add(categoryAxis);
 
         var maxValue = Math.Max(
             history.Select(h => h.Units).DefaultIfEmpty(0).Max(),
             points.Select(p => p.Upper).DefaultIfEmpty(0).Max());
+        var maximum = NiceCeiling(maxValue * 1.1);
+        var step = NiceStep(maximum);
         model.Axes.Add(new LinearAxis
         {
             Position = AxisPosition.Left,
@@ -114,7 +120,9 @@ public static class ForecastChartBuilder
             TitleColor = palette.Text,
             TextColor = palette.SubtleText,
             Minimum = 0,
-            Maximum = NiceCeiling(maxValue * 1.1),
+            Maximum = maximum,
+            MajorStep = step,
+            MinorStep = step / 2,
             MajorGridlineStyle = LineStyle.Solid,
             MajorGridlineColor = palette.Grid,
             AxislineColor = palette.Axis,
@@ -189,6 +197,27 @@ public static class ForecastChartBuilder
 
         model.Series.Add(predicted);
         return model;
+    }
+
+    /// <summary>A round gridline step that splits 0..<paramref name="maximum"/> into at most six intervals.</summary>
+    internal static double NiceStep(double maximum)
+    {
+        if (maximum <= 0)
+        {
+            return 1;
+        }
+
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(maximum)));
+        foreach (var factor in new[] { 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10 })
+        {
+            var step = factor * magnitude;
+            if (maximum / step <= 6 + 1e-9)
+            {
+                return step;
+            }
+        }
+
+        return maximum / 5;
     }
 
     internal static double NiceCeiling(double value)
