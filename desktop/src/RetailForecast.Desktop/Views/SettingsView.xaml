@@ -1,0 +1,192 @@
+<UserControl x:Class="RetailForecast.Desktop.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:RetailForecast.Desktop.Controls"
+             AutomationProperties.AutomationId="SettingsPage">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="36,28,36,32" MaxWidth="1000" HorizontalAlignment="Left">
+            <Grid Margin="0,0,0,22">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Settings" Style="{StaticResource Text.PageTitle}" />
+                    <TextBlock Text="Appearance, forecasting defaults, GPT-2 preprocessing and the connection to the forecasting service and MySQL."
+                               Style="{StaticResource Text.PageSubtitle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <Button Style="{StaticResource Button.Ghost}" Command="{Binding ResetDefaultsCommand}" Content="Reset to defaults" />
+                    <Button Style="{StaticResource Button.Primary}" Command="{Binding SaveCommand}" Margin="10,0,0,0" Padding="24,0"
+                            AutomationProperties.AutomationId="SaveSettings">
+                        <StackPanel Orientation="Horizontal">
+                            <controls:IconView Data="{StaticResource Icon.Check}" Width="17" Height="17" Foreground="{DynamicResource Brush.OnAccent}" />
+                            <TextBlock Text="Save" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Appearance & forecasting -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Appearance &amp; forecasting" Style="{StaticResource Text.CardTitle}" Margin="0,0,0,18" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Theme" Style="{StaticResource Text.Label}" />
+                            <ComboBox ItemsSource="{Binding Themes}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedTheme}"
+                                      AutomationProperties.AutomationId="SettingsTheme" AutomationProperties.Name="Theme" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Default duration" Style="{StaticResource Text.Label}" />
+                            <ComboBox ItemsSource="{Binding Horizons}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedHorizon}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Prediction interval" Style="{StaticResource Text.Label}" />
+                            <ComboBox ItemsSource="{Binding Intervals}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedInterval}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="6">
+                            <TextBlock Text="History shown in chart" Style="{StaticResource Text.Label}" />
+                            <ComboBox ItemsSource="{Binding HistoryLengths}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedHistory}" />
+                        </StackPanel>
+                    </Grid>
+                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding LlmEnabled}" Margin="0,20,0,0" AutomationProperties.AutomationId="SettingsGpt2">
+                        <StackPanel>
+                            <TextBlock Text="GPT-2 preprocessing" FontWeight="Medium" />
+                            <TextBlock Text="Semantic column detection, category normalisation and store-note classification. When off, keyword rules are used."
+                                       Style="{StaticResource Text.Subtle}" FontSize="12" />
+                        </StackPanel>
+                    </CheckBox>
+                </StackPanel>
+            </Border>
+
+            <!-- Forecasting service -->
+            <Border Style="{StaticResource Card}" Margin="0,20,0,0">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                        <controls:IconView Data="{StaticResource Icon.Server}" Foreground="{DynamicResource Brush.Accent}" />
+                        <TextBlock Text="Forecasting service" Style="{StaticResource Text.CardTitle}" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Service URL" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="SettingsApiUrl"
+                                     AutomationProperties.Name="Service URL" />
+                        </StackPanel>
+                        <CheckBox Grid.Column="2" Style="{StaticResource Toggle}" IsChecked="{Binding AutoStartBackend}" VerticalAlignment="Bottom" Margin="0,0,0,8">
+                            <TextBlock Text="Start the service automatically" FontWeight="Medium" />
+                        </CheckBox>
+                    </Grid>
+                    <TextBlock Text="Service location (optional)" Style="{StaticResource Text.Label}" Margin="0,16,0,6" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Text="{Binding BackendPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Service location" />
+                        <Button Grid.Column="1" Style="{StaticResource Button.Secondary}" Command="{Binding BrowseBackendCommand}" Margin="10,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:IconView Data="{StaticResource Icon.Folder}" Width="16" Height="16" />
+                                <TextBlock Text="Browse…" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Text.Subtle}" FontSize="12" Margin="0,6,0,0"
+                               Text="Leave empty to use the bundled service (backend\RetailForecastApi.exe) or, in a development checkout, backend/run_server.py." />
+                    <TextBlock Text="Python interpreter (only for run_server.py)" Style="{StaticResource Text.Label}" Margin="0,16,0,6" />
+                    <TextBox Text="{Binding PythonPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Python interpreter" />
+                    <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                        <Button Style="{StaticResource Button.Secondary}" Command="{Binding TestConnectionCommand}" AutomationProperties.AutomationId="TestConnection">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:IconView Data="{StaticResource Icon.Plug}" Width="16" Height="16" />
+                                <TextBlock Text="Test connection" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Button.Secondary}" Command="{Binding RestartBackendCommand}" Margin="10,0,0,0"
+                                AutomationProperties.AutomationId="RestartService">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:IconView Data="{StaticResource Icon.Refresh}" Width="16" Height="16" />
+                                <TextBlock Text="Restart service" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Button.Ghost}" Command="{Binding OpenLogFolderCommand}" Margin="10,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:IconView Data="{StaticResource Icon.Folder}" Width="16" Height="16" />
+                                <TextBlock Text="Open log folder" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding ConnectionResult}" Margin="2,12,0,0" TextWrapping="Wrap" FontWeight="Medium"
+                               Foreground="{Binding ConnectionOk, Converter={StaticResource NullableBoolToBrush}}"
+                               Visibility="{Binding ConnectionResult, Converter={StaticResource HasValueToVisibility}}"
+                               AutomationProperties.AutomationId="ConnectionResult" />
+                </StackPanel>
+            </Border>
+
+            <!-- MySQL -->
+            <Border Style="{StaticResource Card}" Margin="0,20,0,0">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <controls:IconView Data="{StaticResource Icon.Database}" Foreground="{DynamicResource Brush.Accent}" />
+                        <TextBlock Text="MySQL database" Style="{StaticResource Text.CardTitle}" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding OverrideDatabase}" AutomationProperties.AutomationId="OverrideDatabase">
+                        <StackPanel>
+                            <TextBlock Text="Use this connection when starting the service" FontWeight="Medium" />
+                            <TextBlock Text="When off, the service uses its own configuration (backend .env file or the defaults set up by the installer)."
+                                       Style="{StaticResource Text.Subtle}" FontSize="12" />
+                        </StackPanel>
+                    </CheckBox>
+                    <Grid Margin="0,18,0,0" IsEnabled="{Binding OverrideDatabase}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="1.5*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="16" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Host" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding DatabaseHost, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MySQL host" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Port" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding DatabasePort, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MySQL port" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Database" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding DatabaseName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MySQL database" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2">
+                            <TextBlock Text="User" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding DatabaseUser, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MySQL user" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3">
+                            <TextBlock Text="Password (stored encrypted for your Windows account)" Style="{StaticResource Text.Label}" />
+                            <PasswordBox controls:PasswordBoxAssist.BoundPassword="{Binding DatabasePassword, Mode=TwoWay}" AutomationProperties.Name="MySQL password" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
