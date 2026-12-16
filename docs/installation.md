@@ -1,0 +1,99 @@
+# Installation
+
+Retail Sales Forecasting runs on **Windows 10 (1809) or Windows 11, 64-bit**, with **MySQL 8** on the same PC or
+on a server it can reach. The installer contains everything else: the .NET runtime, the forecasting service and
+the GPT-2 model. Allow about 2 GB of disk space and 4 GB of RAM.
+
+## 1. Prepare MySQL
+
+Skip this step if your IT team already provides a MySQL 8 database and user.
+
+1. Download **MySQL Installer** from <https://dev.mysql.com/downloads/installer/> and install *MySQL Server 8.0*
+   with the default options (service name *MySQL80*, port 3306). Remember the root password you choose.
+2. Open *MySQL 8.0 Command Line Client* (or MySQL Workbench), log in as root and create a user for the application:
+
+   ```sql
+   CREATE USER 'rsf'@'localhost' IDENTIFIED BY 'choose-a-strong-password';
+   CREATE DATABASE retail_forecast CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   GRANT ALL PRIVILEGES ON retail_forecast.* TO 'rsf'@'localhost';
+   FLUSH PRIVILEGES;
+   ```
+
+   For a MySQL server on another machine, use `'rsf'@'%'` (or the client's address) instead of `'rsf'@'localhost'`,
+   and open port 3306 in that server's firewall.
+
+The tables are created automatically the first time the forecasting service connects. `backend\sql\schema.mysql.sql`
+in the installation folder contains the same schema for DBAs who prefer to create it by hand.
+
+## 2. Run the installer
+
+1. Run `RetailSalesForecasting-Setup-<version>.exe`. It can install for all users (administrator rights,
+   `C:\Program Files\Retail Sales Forecasting`) or only for you (no administrator rights needed).
+2. On the **MySQL database** page, enter the host, port, database, user and password from step 1.
+3. Finish the wizard and start the application.
+
+The installer writes the connection details to `backend\.env` in the installation folder:
+
+```ini
+RSF_DATABASE_URL=mysql+pymysql://rsf:<password>@127.0.0.1:3306/retail_forecast?charset=utf8mb4
+RSF_GPT2_MODEL=models/gpt2
+RSF_LLM_OFFLINE=true
+```
+
+Special characters in the user name and password are URL-encoded. The file is readable by users of the PC. If that
+is a concern, leave the password empty in the installer and enter it in the app under **Settings → MySQL database**
+instead. There it is encrypted for your Windows account.
+
+Upgrading to a newer version keeps the existing `backend\.env` and does not ask for the database again.
+
+### Silent installation
+
+```bat
+RetailSalesForecasting-Setup-1.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS
+```
+
+A silent first installation uses the default connection (`rsf` without a password on `127.0.0.1:3306`, database
+`retail_forecast`). Edit `backend\.env` afterwards, or configure the database in the app.
+
+## 3. First start
+
+When the app opens it starts the forecasting service (`backend\RetailForecastApi.exe`) in the background, and
+the footer changes from *Connecting…* to **MySQL Connected**. Drop `sample-data\historical_sales_data.csv` from the
+installation folder onto the dashboard to try it out, then continue with the [User guide](user-guide.md).
+
+## Configuration reference
+
+Every service setting can be put in `backend\.env` or set as an environment variable.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `RSF_DATABASE_URL` | `mysql+pymysql://rsf:rsf_password@127.0.0.1:3306/retail_forecast?charset=utf8mb4` | SQLAlchemy connection URL |
+| `RSF_DATABASE_AUTO_CREATE` | `true` | Create the database if it does not exist (needs the privilege) |
+| `RSF_HOST` / `RSF_PORT` | `127.0.0.1` / `8000` | Address the service listens on (the desktop app passes its own) |
+| `RSF_DATA_DIR` | `data` | Logs folder of the service (the desktop app uses `%LOCALAPPDATA%\RetailSalesForecasting\backend`) |
+| `RSF_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `RSF_MAX_UPLOAD_MB` | `50` | Largest CSV accepted |
+| `RSF_LLM_ENABLED` | `true` | Use GPT-2 preprocessing (otherwise keyword rules) |
+| `RSF_GPT2_MODEL` | `gpt2` | Hugging Face model id or a folder with the weights |
+| `RSF_LLM_OFFLINE` | `false` | Never download weights; use local files only |
+| `RSF_LLM_WARMUP` | `false` | Load GPT-2 in the background at start-up (the desktop app turns this on) |
+| `RSF_MIN_TRAINING_MONTHS` | `6` | Shortest history a model can be trained on |
+| `RSF_INTERVAL_WIDTH` | `0.8` | Default prediction interval |
+
+The desktop app keeps its own settings in `%APPDATA%\RetailSalesForecasting\settings.json`.
+
+## Files and logs
+
+| What | Where |
+|---|---|
+| Application | `C:\Program Files\Retail Sales Forecasting` (or `%LOCALAPPDATA%\Programs\Retail Sales Forecasting` for a per-user install) |
+| Desktop settings | `%APPDATA%\RetailSalesForecasting\settings.json` |
+| Desktop log | `%LOCALAPPDATA%\RetailSalesForecasting\logs\desktop.log` |
+| Service logs | `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs\backend.log` and `backend-console.log` |
+| Data | In MySQL: datasets, sales records, monthly series, models and forecasts |
+
+## Uninstalling
+
+Use *Settings → Apps* in Windows. This removes the application and `backend\.env`, but keeps the MySQL database and
+your settings and logs. To remove everything, also delete the two `RetailSalesForecasting` folders above and drop
+the database (`DROP DATABASE retail_forecast;`).
