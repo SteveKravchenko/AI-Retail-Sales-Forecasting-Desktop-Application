@@ -1,0 +1,1 @@
+{"status":"ok","version":"1.0.0","app_name":"Retail Sales Forecasting","database":{"connected":true,"engine":"MySQL","version":"8.0.46-0ubuntu0.24.04.6","error":null},"llm":{"enabled":true,"engine":"gpt2","model":"/opt/models/gpt2","loaded":true,"error":null},"forecasting_engine":"prophet","prophet_version":"1.6.0","server_time":"2026-12-16T07:52:16.428196Z"}

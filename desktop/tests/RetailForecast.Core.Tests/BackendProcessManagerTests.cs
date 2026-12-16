@@ -1,0 +1,197 @@
+using System.Net;
+using System.Net.Sockets;
+using RetailForecast.Core.Services;
+
+namespace RetailForecast.Core.Tests;
+
+public class BackendProcessManagerTests
+{
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "backend", "run_server.py")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private static BackendProcessManager Create(string baseDirectory, FakeHttpHandler? handler = null) =>
+        new(new ForecastApiClient(new HttpClient(handler ?? new FakeHttpHandler { Offline = true }), new Uri(AppSettings.DefaultApiUrl)),
+            new PassthroughSecretProtector(),
+            baseDirectory);
+
+    [Fact]
+    public void Development_layout_uses_python_and_run_server()
+    {
+        var manager = Create(AppContext.BaseDirectory);
+        var settings = new AppSettings { ApiBaseUrl = "http://127.0.0.1:8123/", PythonPath = "/usr/bin/python3" };
+
+        var launch = manager.ResolveLaunch(settings)!;
+
+        Assert.Equal("/usr/bin/python3", launch.FileName);
+        Assert.EndsWith(Path.Combine("backend", "run_server.py"), launch.Arguments[0]);
+        Assert.Equal(["--host", "127.0.0.1", "--port", "8123"], launch.Arguments.Skip(1));
+        Assert.Equal(Path.Combine(RepoRoot(), "backend"), launch.WorkingDirectory);
+        Assert.Equal("true", launch.Environment["RSF_LLM_WARMUP"]);
+        Assert.False(launch.Environment.ContainsKey("RSF_DATABASE_URL"));
+    }
+
+    [Fact]
+    public void Installed_layout_prefers_the_bundled_executable()
+    {
+        using var dir = new TempDir();
+        Directory.CreateDirectory(dir.File("backend"));
+        File.WriteAllText(dir.File(Path.Combine("backend", BackendProcessManager.BundledExeName)), "");
+        var manager = Create(dir.Path);
+
+        var launch = manager.ResolveLaunch(new AppSettings())!;
+
+        Assert.Equal(dir.File(Path.Combine("backend", BackendProcessManager.BundledExeName)), launch.FileName);
+        Assert.Equal(["--host", "127.0.0.1", "--port", "8000"], launch.Arguments);
+    }
+
+    [Fact]
+    public void Database_override_is_passed_with_the_decrypted_password()
+    {
+        var manager = Create(AppContext.BaseDirectory);
+        var settings = new AppSettings { OverrideDatabase = true, DatabaseHost = "db", DatabasePasswordProtected = "pw" };
+
+        var launch = manager.ResolveLaunch(settings)!;
+
+        Assert.Equal("mysql+pymysql://rsf:pw@db:3306/retail_forecast?charset=utf8mb4", launch.Environment["RSF_DATABASE_URL"]);
+    }
+
+    [Fact]
+    public void Missing_backend_cannot_be_resolved()
+    {
+        using var dir = new TempDir();
+        var manager = Create(dir.Path);
+        Assert.Null(manager.ResolveLaunch(new AppSettings()));
+        Assert.Null(manager.ResolveLaunch(new AppSettings { BackendPath = dir.File("nope.exe") }));
+    }
+
+    [Fact]
+    public async Task Running_service_is_reused()
+    {
+        var manager = Create(AppContext.BaseDirectory, FakeHttpHandler.WithSampleData());
+
+        var result = await manager.EnsureRunningAsync(new AppSettings());
+
+        Assert.Equal(BackendState.AlreadyRunning, result.State);
+        Assert.True(result.IsRunning);
+        Assert.False(manager.IsManaged);
+    }
+
+    [Fact]
+    public async Task Auto_start_can_be_disabled()
+    {
+        var manager = Create(AppContext.BaseDirectory);
+        var result = await manager.EnsureRunningAsync(new AppSettings { AutoStartBackend = false });
+        Assert.Equal(BackendState.Disabled, result.State);
+    }
+
+    [Fact]
+    public async Task Unknown_location_reports_not_configured()
+    {
+        using var dir = new TempDir();
+        var manager = Create(dir.Path);
+        var result = await manager.EnsureRunningAsync(new AppSettings());
+        Assert.Equal(BackendState.NotConfigured, result.State);
+        Assert.False(result.IsRunning);
+    }
+
+    [SkippableFact]
+    public async Task Crashing_backend_is_detected()
+    {
+        using var dir = new TempDir();
+        var script = dir.File("run_server.py");
+        File.WriteAllText(script, "import sys; print('boom'); sys.exit(3)");
+        var manager = Create(dir.Path);
+        manager.DataDirectory = dir.File("data");
+        var python = Environment.GetEnvironmentVariable("RSF_TEST_PYTHON") ?? "python3";
+        Skip.IfNot(CanRun(python), "python is not available");
+
+        var result = await manager.EnsureRunningAsync(new AppSettings { BackendPath = script, PythonPath = python, ApiBaseUrl = $"http://127.0.0.1:{FreePort()}/" });
+
+        Assert.Equal(BackendState.Failed, result.State);
+        Assert.Contains("exited with code 3", result.Message);
+        Assert.Contains("boom", File.ReadAllText(manager.BackendLogFile));
+    }
+
+    /// <summary>
+    /// Starts the real FastAPI backend through the desktop launcher. Requires RSF_TEST_PYTHON (an interpreter with
+    /// the backend requirements) and a MySQL server reachable with the backend's default/.env configuration
+    /// (or RSF_TEST_MYSQL_URL).
+    /// </summary>
+    [SkippableFact]
+    public async Task Launches_the_real_backend()
+    {
+        var python = Environment.GetEnvironmentVariable("RSF_TEST_PYTHON");
+        Skip.If(string.IsNullOrEmpty(python), "RSF_TEST_PYTHON is not set");
+        using var dir = new TempDir();
+        var port = FreePort();
+        var http = new HttpClient();
+        var api = new ForecastApiClient(http, new Uri($"http://127.0.0.1:{port}/"));
+        using var manager = new BackendProcessManager(api, new PassthroughSecretProtector(), AppContext.BaseDirectory)
+        {
+            DataDirectory = dir.File("data"),
+            StartupTimeout = TimeSpan.FromMinutes(3),
+        };
+        var settings = new AppSettings { ApiBaseUrl = $"http://127.0.0.1:{port}/", PythonPath = python! };
+        if (Environment.GetEnvironmentVariable("RSF_TEST_MYSQL_URL") is { Length: > 0 } url && Uri.TryCreate(url.Replace("mysql+pymysql", "mysql", StringComparison.Ordinal), UriKind.Absolute, out var db))
+        {
+            var credentials = db.UserInfo.Split(':', 2);
+            settings.OverrideDatabase = true;
+            settings.DatabaseHost = db.Host;
+            settings.DatabasePort = db.Port > 0 ? db.Port : 3306;
+            settings.DatabaseName = db.AbsolutePath.Trim('/');
+            settings.DatabaseUser = Uri.UnescapeDataString(credentials[0]);
+            settings.DatabasePasswordProtected = credentials.Length > 1 ? Uri.UnescapeDataString(credentials[1]) : null;
+        }
+
+        try
+        {
+            var result = await manager.EnsureRunningAsync(settings);
+            Assert.True(result.IsRunning, result.Message + Environment.NewLine + (File.Exists(manager.BackendLogFile) ? File.ReadAllText(manager.BackendLogFile) : string.Empty));
+            Assert.Equal(BackendState.Started, result.State);
+            Assert.True(manager.IsManaged);
+            var health = await api.GetHealthAsync();
+            Assert.Equal("1.0.0", health.Version);
+        }
+        finally
+        {
+            manager.Stop();
+        }
+
+        Assert.False(manager.IsManaged);
+        await Assert.ThrowsAsync<ApiException>(() => api.GetHealthAsync());
+    }
+
+    private static bool CanRun(string file)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, "--version")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            });
+            p!.WaitForExit(10_000);
+            return p.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    internal static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}
