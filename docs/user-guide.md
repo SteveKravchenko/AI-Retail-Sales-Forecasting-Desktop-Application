@@ -67,6 +67,10 @@ The parser accepts:
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
+When every date fits both day/month/year and month/day/year, a file with one row per month dated on the first is read as
+monthly data, and other files are read as month/day/year (day/month/year when the dates use dashes). The upload's warnings
+say which order was used. Dates written as `2024-03-31` are never ambiguous.
+
 Rows that cannot be read, such as a missing or invalid date or a non-numeric quantity, are skipped and counted in the
 upload's warnings. At least **6 months** of history are needed to train a model, and 2 years or more give better
 seasonality. Files can be up to 50 MB.

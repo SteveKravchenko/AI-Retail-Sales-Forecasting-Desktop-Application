@@ -76,6 +76,43 @@ def test_day_first_dates_detected():
     assert parsed.dt.month.tolist() == [12, 2, 2]
 
 
+def _sales_csv(dates) -> bytes:
+    return ("Date,Units\n" + "".join(f"{d},{100 + i}\n" for i, d in enumerate(dates))).encode()
+
+
+MONTHS = pd.date_range("2023-01-01", periods=24, freq="MS")
+
+
+@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d/%m/%Y %H:%M"])
+def test_monthly_file_keeps_every_month_in_either_day_order(style):
+    parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
+    assert parsed.date_format == style
+    assert list(parsed.frame["date"]) == list(MONTHS)
+
+
+def test_monthly_file_with_an_unreadable_date_is_still_read_day_first():
+    parsed = parse_sales_csv(_sales_csv([*MONTHS.strftime("%d/%m/%Y"), "unknown"]))
+    assert parsed.frame["date"].dt.to_period("M").nunique() == 24
+    assert parsed.rejected_rows == 1
+
+
+def test_dates_that_fit_both_day_orders_are_explained():
+    day_first = parse_sales_csv(_sales_csv(MONTHS.strftime("%d/%m/%Y")))
+    assert [w for w in day_first.warnings if "day/month/year" in w and "01/02/2023 is 1 February 2023" in w]
+    month_first = parse_sales_csv(_sales_csv(["02/03/2024", "02/04/2024", "02/05/2024"]))
+    assert month_first.date_format == "%m/%d/%Y"
+    assert [w for w in month_first.warnings if "month/day/year" in w and "02/03/2024 is 3 February 2024" in w]
+
+
+@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d"])
+def test_daily_file_is_read_without_a_date_warning(style):
+    days = pd.date_range("2024-01-01", periods=90, freq="D")
+    parsed = parse_sales_csv(_sales_csv(days.strftime(style)))
+    assert parsed.date_format == style
+    assert list(parsed.frame["date"]) == list(days)
+    assert parsed.warnings == []
+
+
 def test_month_only_dates():
     series = pd.Series(["Jan 2024", "Feb 2024", "Mar 2024"])
     parsed, fmt = parse_dates(series)

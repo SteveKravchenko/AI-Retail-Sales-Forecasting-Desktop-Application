@@ -336,6 +336,62 @@ def parse_numbers(series: pd.Series) -> pd.Series:
     return series.map(lookup).astype(float)
 
 
+def _other_day_order(fmt: str | None) -> str | None:
+    """The same format with day and month swapped, or ``None`` when that is not a supported format."""
+    if fmt is None:
+        return None
+    swapped = fmt.replace("%d", "%_").replace("%m", "%d").replace("%_", "%m")
+    return swapped if swapped != fmt and swapped in DATE_FORMATS else None
+
+
+def _readings(sample: pd.Series, fmt: str | None) -> tuple[pd.Series, pd.Series] | None:
+    """Both readings of dates such as 01/02/2024, or ``None`` when the values themselves settle the day order."""
+    other = _other_day_order(fmt)
+    if other is None:
+        return None
+    first = pd.to_datetime(sample, format=fmt, errors="coerce")
+    second = pd.to_datetime(sample, format=other, errors="coerce")
+    if second.notna().sum() < first.notna().sum() or first.equals(second):
+        return None
+    return first, second
+
+
+def _is_monthly(dates: pd.Series) -> bool:
+    """True for the usual shape of a monthly export: several months, each dated on the first."""
+    dates = dates.dropna()
+    return bool((dates.dt.day == 1).all()) and dates.dt.to_period("M").nunique() > 1
+
+
+def _settle_day_order(sample: pd.Series, fmt: str) -> str:
+    """Choose between day-first and month-first when every value fits both.
+
+    Read the wrong way, a monthly file dated on the first turns into the first twelve days of January, so the
+    reading that gives whole months wins. Otherwise the order of ``DATE_FORMATS`` decides.
+    """
+    readings = _readings(sample, fmt)
+    if readings is not None and _is_monthly(readings[1]) and not _is_monthly(readings[0]):
+        return _other_day_order(fmt) or fmt
+    return fmt
+
+
+def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
+    """Explain how dates were read when the file could also be read with day and month swapped."""
+    values = series.astype(str).str.strip()
+    sample = values[values != ""].drop_duplicates()
+    readings = _readings(sample, fmt)
+    if readings is None:
+        return None
+    chosen, other = readings
+    position = int((chosen.notna() & other.notna() & (chosen != other)).to_numpy().argmax())
+    example = chosen.iloc[position]
+    order = "day/month/year" if fmt.index("%d") < fmt.index("%m") else "month/day/year"
+    return (
+        f"The dates fit both day/month/year and month/day/year. They were read as {order}, so "
+        f"{sample.iloc[position]} is {example.day} {example:%B %Y}. If that is wrong, save the dates as "
+        "YYYY-MM-DD and upload the file again."
+    )
+
+
 def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
     """Parse a text column to timestamps, choosing the best matching format."""
     values = series.astype(str).str.strip()
@@ -351,6 +407,7 @@ def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
         if rate == 1.0:
             break
     if best_fmt is not None and best_rate >= 0.8:
+        best_fmt = _settle_day_order(sample, best_fmt)
         parsed = pd.to_datetime(values, format=best_fmt, errors="coerce")
         return parsed, best_fmt
     parsed = pd.to_datetime(values, errors="coerce", format="mixed")
@@ -517,6 +574,8 @@ def parse_sales_csv(
     total = len(raw)
 
     dates, date_format = parse_dates(raw[mapping["date"]])
+    if day_order := day_order_warning(raw[mapping["date"]], date_format):
+        warnings.append(day_order)
     units = parse_numbers(raw[mapping["units"]])
     clean = pd.DataFrame({"date": dates.dt.normalize(), "units": units})
     clean["revenue"] = parse_numbers(raw[mapping["revenue"]]) if "revenue" in mapping else np.nan

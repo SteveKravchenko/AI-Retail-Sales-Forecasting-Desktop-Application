@@ -3,7 +3,7 @@
   "tasks": [
     {
       "id": "T001",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read day-first dates in monthly files",
       "area": "import",
       "priority": 1,
@@ -19,7 +19,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-16"
     },
     {
       "id": "T002",
