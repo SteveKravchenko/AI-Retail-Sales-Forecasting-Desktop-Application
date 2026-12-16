@@ -1,0 +1,1 @@
+{"detail":[{"type":"value_error","loc":["body","horizon_months"],"msg":"Value error, horizon_months must be 3 (quarter), 6 (half-year) or 12 (year)","input":5,"ctx":{"error":{}}}]}
