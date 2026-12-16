@@ -162,8 +162,9 @@ class ProphetEngine:
 
     @staticmethod
     def _quiet() -> None:
-        for name in ("cmdstanpy", "prophet", "prophet.plot"):
+        for name in ("cmdstanpy", "prophet"):
             logging.getLogger(name).setLevel(logging.WARNING)
+        logging.getLogger("prophet.plot").setLevel(logging.CRITICAL)
 
     def fit(self, history: pd.DataFrame, regressors: list[str]) -> ProphetEngine:
         self._quiet()

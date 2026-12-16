@@ -46,6 +46,9 @@ def configure_logging(settings: Settings) -> None:
         log.warning("File logging disabled: data directory is not writable")
     for noisy in ("cmdstanpy", "prophet", "httpx", "urllib3", "filelock", "huggingface_hub"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    # The service never plots; without this, importing Prophet logs two errors when matplotlib and
+    # plotly are not installed (they are left out of the bundled Windows service).
+    logging.getLogger("prophet.plot").setLevel(logging.CRITICAL)
     root._rsf_configured = True  # type: ignore[attr-defined]
 
 
