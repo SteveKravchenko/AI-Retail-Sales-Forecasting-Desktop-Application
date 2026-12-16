@@ -17,6 +17,7 @@
         <DataTemplate DataType="{x:Type vm:DashboardViewModel}"><views:DashboardView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:UploadViewModel}"><views:UploadView /></DataTemplate>
         <DataTemplate DataType="{x:Type vm:TrainModelViewModel}"><views:TrainModelView /></DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ForecastViewModel}"><views:ForecastView /></DataTemplate>
     </Window.Resources>
 
     <Grid>

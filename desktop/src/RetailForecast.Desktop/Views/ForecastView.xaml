@@ -1,0 +1,201 @@
+<UserControl x:Class="RetailForecast.Desktop.Views.ForecastView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:oxy="http://oxyplot.org/wpf"
+             xmlns:svc="clr-namespace:RetailForecast.Core.Services;assembly=RetailForecast.Core"
+             xmlns:controls="clr-namespace:RetailForecast.Desktop.Controls"
+             AutomationProperties.AutomationId="ForecastPage">
+    <UserControl.Resources>
+        <!-- One half of the monthly table (Month | Predicted Sales (Units)). -->
+        <DataTemplate x:Key="ForecastRowTemplate">
+            <Border x:Name="Row" Padding="16,0" Height="42" BorderBrush="{DynamicResource Brush.Divider}" BorderThickness="0,0,0,1"
+                    Background="Transparent">
+                <Border.ToolTip>
+                    <TextBlock Text="{Binding Range, StringFormat='80% prediction interval: {0} units'}" />
+                </Border.ToolTip>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Month}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Predicted}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource Brush.ItemHover}" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <Style x:Key="TableHeaderText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.SubtleText}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="36,28,36,32">
+            <!-- Header: title + start month, duration, category, generate, export -->
+            <Grid Margin="0,0,0,22">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                    <TextBlock Text="Forecast Results" Style="{StaticResource Text.PageTitle}" />
+                    <TextBlock Text="{Binding SummaryText}" Style="{StaticResource Text.PageSubtitle}" AutomationProperties.AutomationId="ForecastSummary" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <StackPanel>
+                        <TextBlock Text="Start Month" Style="{StaticResource Text.Label}" />
+                        <controls:MonthPicker SelectedDate="{Binding StartMonthValue}" Width="150" />
+                    </StackPanel>
+                    <StackPanel Margin="12,0,0,0">
+                        <TextBlock Text="Duration" Style="{StaticResource Text.Label}" />
+                        <ComboBox ItemsSource="{Binding Options.Horizons}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                  SelectedValue="{Binding Options.HorizonMonths}" Width="190"
+                                  AutomationProperties.AutomationId="ForecastDuration" AutomationProperties.Name="Duration" />
+                    </StackPanel>
+                    <StackPanel Margin="12,0,0,0">
+                        <TextBlock Text="Products" Style="{StaticResource Text.Label}" />
+                        <ComboBox ItemsSource="{Binding Scopes}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedScope}" Width="170"
+                                  AutomationProperties.AutomationId="ForecastScope" AutomationProperties.Name="Products" />
+                    </StackPanel>
+                    <Button Style="{StaticResource Button.Success}" Margin="12,0,0,0" VerticalAlignment="Bottom" Command="{Binding GenerateCommand}"
+                            AutomationProperties.AutomationId="GenerateButton">
+                        <StackPanel Orientation="Horizontal">
+                            <controls:IconView Data="{StaticResource Icon.Chart}" Width="17" Height="17" Foreground="{DynamicResource Brush.OnAccent}" />
+                            <TextBlock Text="Generate" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Export split button: main part exports Excel, the arrow lists every format. -->
+                    <Grid Margin="10,0,0,0" VerticalAlignment="Bottom">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource Button.Primary}" Padding="16,0,14,0" Command="{Binding ExportCommand}"
+                                CommandParameter="{x:Static svc:ExportFormat.Excel}" ToolTip="Export the forecast to Excel"
+                                AutomationProperties.AutomationId="ExportButton">
+                            <StackPanel Orientation="Horizontal">
+                                <controls:IconView Data="{StaticResource Icon.Download}" Width="17" Height="17" Foreground="{DynamicResource Brush.OnAccent}" />
+                                <TextBlock Text="Export" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Style="{StaticResource Button.Primary}" Padding="9,0" Margin="1,0,0,0"
+                                controls:DropDown.OpenOnClick="True" IsEnabled="{Binding HasForecast}" ToolTip="More export formats"
+                                AutomationProperties.AutomationId="ExportMenuButton" AutomationProperties.Name="Export formats">
+                            <controls:IconView Data="{StaticResource Icon.ChevronDown}" Width="16" Height="16" Foreground="{DynamicResource Brush.OnAccent}" />
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Excel workbook (.xlsx)" Command="{Binding ExportCommand}" CommandParameter="{x:Static svc:ExportFormat.Excel}">
+                                        <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.File}" Width="16" Height="16" /></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="CSV file (.csv)" Command="{Binding ExportCommand}" CommandParameter="{x:Static svc:ExportFormat.Csv}">
+                                        <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.File}" Width="16" Height="16" /></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="Chart image (.png)" Command="{Binding ExportCommand}" CommandParameter="{x:Static svc:ExportFormat.Png}">
+                                        <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.Chart}" Width="16" Height="16" /></MenuItem.Icon>
+                                    </MenuItem>
+                                    <MenuItem Header="PDF report (.pdf)" Command="{Binding ExportCommand}" CommandParameter="{x:Static svc:ExportFormat.Pdf}">
+                                        <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.Download}" Width="16" Height="16" /></MenuItem.Icon>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+
+            <!-- Empty state -->
+            <Border Style="{StaticResource Card}" Padding="40" Visibility="{Binding HasForecast, Converter={StaticResource InverseBoolToVisibility}}"
+                    AutomationProperties.AutomationId="ForecastEmpty">
+                <StackPanel HorizontalAlignment="Center">
+                    <Border Width="64" Height="64" CornerRadius="32" Background="{DynamicResource Brush.AccentSoft}">
+                        <controls:IconView Data="{StaticResource Icon.Chart}" Width="30" Height="30" Foreground="{DynamicResource Brush.Accent}" />
+                    </Border>
+                    <TextBlock Text="No forecast yet" Style="{StaticResource Text.CardTitle}" HorizontalAlignment="Center" Margin="0,16,0,6" />
+                    <TextBlock Text="Pick a start month and a duration of 3, 6 or 12 months, then select Generate. A model is trained automatically if needed."
+                               Style="{StaticResource Text.Subtle}" TextAlignment="Center" MaxWidth="460" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel Visibility="{Binding HasForecast, Converter={StaticResource BoolToVisibility}}">
+                <!-- Sales Forecast chart -->
+                <Border Style="{StaticResource Card}" Padding="22,20,22,12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Sales Forecast" Style="{StaticResource Text.CardTitle}" />
+                                <TextBlock Text="{Binding ModelText}" Style="{StaticResource Text.Subtle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4,0,0">
+                                <Grid Width="26" Height="12" VerticalAlignment="Center">
+                                    <Line X1="0" Y1="6" X2="26" Y2="6" Stroke="{DynamicResource Brush.ChartHistorical}" StrokeThickness="2.5" />
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource Brush.ChartHistorical}" />
+                                </Grid>
+                                <TextBlock Text="Historical Sales" Margin="8,0,22,0" FontSize="13" VerticalAlignment="Center" />
+                                <Line X1="0" Y1="6" X2="26" Y2="6" Height="12" VerticalAlignment="Center" Stroke="{DynamicResource Brush.ChartForecast}"
+                                      StrokeThickness="2.5" StrokeDashArray="2 1.5" />
+                                <TextBlock Text="Forecasted Sales" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <oxy:PlotView Model="{Binding Chart}" Height="360" Background="Transparent" Margin="-6,0,0,0"
+                                      AutomationProperties.AutomationId="ForecastChart" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Monthly table, split into two halves like the mockup -->
+                <Border Style="{StaticResource Card}" Padding="0" Margin="0,20,0,0" AutomationProperties.AutomationId="ForecastTable">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <Border Background="{DynamicResource Brush.TableHeader}" CornerRadius="12,0,0,0" Padding="16,0" Height="44"
+                                    BorderBrush="{DynamicResource Brush.Divider}" BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Month" Style="{StaticResource TableHeaderText}" />
+                                    <TextBlock Grid.Column="1" Text="Predicted Sales (Units)" Style="{StaticResource TableHeaderText}" />
+                                </Grid>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding LeftRows}" ItemTemplate="{StaticResource ForecastRowTemplate}" Focusable="False" />
+                        </StackPanel>
+                        <Border Grid.Column="1" Background="{DynamicResource Brush.Divider}" />
+                        <StackPanel Grid.Column="2">
+                            <Border Background="{DynamicResource Brush.TableHeader}" CornerRadius="0,12,0,0" Padding="16,0" Height="44"
+                                    BorderBrush="{DynamicResource Brush.Divider}" BorderThickness="0,0,0,1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Month" Style="{StaticResource TableHeaderText}" />
+                                    <TextBlock Grid.Column="1" Text="Predicted Sales (Units)" Style="{StaticResource TableHeaderText}" />
+                                </Grid>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding RightRows}" ItemTemplate="{StaticResource ForecastRowTemplate}" Focusable="False" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <TextBlock Text="Hover a month to see the 80% prediction interval. Use Export for the full table with lower and upper bounds."
+                           Style="{StaticResource Text.Subtle}" FontSize="12" Margin="4,10,0,0" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -69,6 +69,23 @@ public class ForecastChartBuilderTests
     [InlineData(1_150_000, 1_500_000)]
     public void Nice_ceiling(double value, double expected) => Assert.Equal(expected, ForecastChartBuilder.NiceCeiling(value));
 
+    [Theory]
+    [InlineData(50_000, 10_000)]
+    [InlineData(30_000, 5_000)]
+    [InlineData(1_500_000, 250_000)]
+    [InlineData(8, 2)]
+    [InlineData(0, 1)]
+    public void Nice_step(double maximum, double expected) => Assert.Equal(expected, ForecastChartBuilder.NiceStep(maximum));
+
+    [Fact]
+    public void First_and_last_months_are_not_clipped()
+    {
+        var forecast = Fixtures.Forecast12;
+        var months = ForecastChartBuilder.Build(forecast, ChartPalette.Light).Axes.OfType<CategoryAxis>().Single();
+        Assert.Equal(-0.5, months.Minimum);
+        Assert.Equal(forecast.History.Count + forecast.Points.Count - 0.5, months.Maximum);
+    }
+
     [Fact]
     public void Palettes_follow_the_theme()
     {
