@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{01CCC451
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RetailForecast.Core.Tests", "tests\RetailForecast.Core.Tests\RetailForecast.Core.Tests.csproj", "{3241531E-1D43-46A4-A4EC-C37B156E2BD8}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RetailForecast.Desktop", "src\RetailForecast.Desktop\RetailForecast.Desktop.csproj", "{C72740A5-7C70-4668-8A20-00D579D9F995}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,9 +30,14 @@ Global
 		{3241531E-1D43-46A4-A4EC-C37B156E2BD8}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3241531E-1D43-46A4-A4EC-C37B156E2BD8}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3241531E-1D43-46A4-A4EC-C37B156E2BD8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C72740A5-7C70-4668-8A20-00D579D9F995}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C72740A5-7C70-4668-8A20-00D579D9F995}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C72740A5-7C70-4668-8A20-00D579D9F995}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C72740A5-7C70-4668-8A20-00D579D9F995}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{1EC21368-C05D-4882-AEFE-5F4F547E8BAE} = {7FBAB034-332A-403C-9EA4-088AFCC017B6}
 		{3241531E-1D43-46A4-A4EC-C37B156E2BD8} = {01CCC451-7CF7-4FDF-8EFF-AE8F448B464F}
+		{C72740A5-7C70-4668-8A20-00D579D9F995} = {7FBAB034-332A-403C-9EA4-088AFCC017B6}
 	EndGlobalSection
 EndGlobal
