@@ -109,6 +109,12 @@ RSF_TEST_PYTHON=/path/to/backend/.venv/bin/python dotnet test tests/RetailForeca
 | | Windows | build (warnings are errors), tests, self-contained publish, UI smoke test: starts the service on SQLite, uploads the sample CSV, runs `RetailSalesForecasting.exe --capture` and requires all 14 screenshots. The screenshots are uploaded as an artifact |
 | `release.yml` | Windows, on `v*` tags | builds the installer with `installer/build.ps1` and publishes a GitHub release |
 
+## Daily autopilot
+
+A scheduled Claude run takes tasks from [`.autopilot/plan.json`](../.autopilot/plan.json), opens a pull request for each
+one and merges it when every check passes. Risky changes wait for the owner. See
+[`.autopilot/README.md`](../.autopilot/README.md) for the rules and settings.
+
 ## Building the installer
 
 On Windows with Python 3.12, the .NET 8 SDK and Inno Setup 6:
