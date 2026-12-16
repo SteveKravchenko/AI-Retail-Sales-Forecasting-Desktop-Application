@@ -1,0 +1,171 @@
+<Window x:Class="RetailForecast.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:RetailForecast.Core.ViewModels;assembly=RetailForecast.Core"
+        xmlns:views="clr-namespace:RetailForecast.Desktop.Views"
+        xmlns:controls="clr-namespace:RetailForecast.Desktop.Controls"
+        Title="Retail Sales Forecasting"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="1400" Height="900" MinWidth="1100" MinHeight="700"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Brush.Window}"
+        Foreground="{DynamicResource Brush.Text}"
+        FontFamily="{StaticResource Font.Ui}" FontSize="14"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        AutomationProperties.AutomationId="MainWindow">
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:DashboardViewModel}"><views:DashboardView /></DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="248" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ===================== Sidebar ===================== -->
+        <Border Background="{DynamicResource Brush.Sidebar}" BorderBrush="{DynamicResource Brush.SidebarBorder}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="16,20,16,16">
+                <!-- Logo -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,28">
+                    <Image Source="pack://application:,,,/Assets/logo.png" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="Retail Sales" FontSize="15" FontWeight="Bold" />
+                        <TextBlock Text="Forecasting" FontSize="13" Foreground="{DynamicResource Brush.SubtleText}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Ready status -->
+                <Border DockPanel.Dock="Bottom" Margin="0,12,0,0" Padding="12,10" CornerRadius="8" Background="{DynamicResource Brush.Window}"
+                        AutomationProperties.AutomationId="ReadyStatus">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="9" Height="9" Fill="{DynamicResource Brush.Success}" VerticalAlignment="Center"
+                                 Visibility="{Binding Status.IsBusy, Converter={StaticResource InverseBoolToVisibility}}" />
+                        <Path Style="{StaticResource Spinner}" Width="24" Height="24" Margin="-7,-7,-8,-8"
+                              Visibility="{Binding Status.IsBusy, Converter={StaticResource BoolToVisibility}}">
+                            <Path.LayoutTransform>
+                                <ScaleTransform ScaleX="0.6" ScaleY="0.6" />
+                            </Path.LayoutTransform>
+                        </Path>
+                        <TextBlock Text="{Binding ReadyText}" Margin="10,0,0,0" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="170"
+                                   VerticalAlignment="Center" ToolTip="{Binding ReadyText}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- User menu -->
+                <Button DockPanel.Dock="Bottom" Style="{StaticResource Button.Ghost}" Padding="8,6" HorizontalContentAlignment="Stretch"
+                        controls:DropDown.OpenOnClick="True" AutomationProperties.AutomationId="UserMenu" AutomationProperties.Name="User menu">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource Brush.Avatar}">
+                            <TextBlock Text="{Binding UserInitials}" Foreground="White" FontWeight="SemiBold" FontSize="13"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding UserName}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Retail buyer" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Brush.SubtleText}" />
+                        </StackPanel>
+                        <controls:IconView Grid.Column="2" Data="{StaticResource Icon.ChevronDown}" Width="16" Height="16"
+                                           Foreground="{DynamicResource Brush.SubtleText}" />
+                    </Grid>
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Settings" Command="{Binding NavigateCommand}" CommandParameter="{x:Static vm:PageKey.Settings}">
+                                <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.Settings}" Width="16" Height="16" /></MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Toggle light / dark theme" Command="{Binding ToggleThemeCommand}">
+                                <MenuItem.Icon><controls:IconView Data="{Binding IsDarkTheme, Converter={StaticResource ThemeIcon}}" Width="16" Height="16" /></MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="About" Command="{Binding NavigateCommand}" CommandParameter="{x:Static vm:PageKey.About}">
+                                <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.Info}" Width="16" Height="16" /></MenuItem.Icon>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="Exit" Command="{Binding ExitCommand}">
+                                <MenuItem.Icon><controls:IconView Data="{StaticResource Icon.Logout}" Width="16" Height="16" /></MenuItem.Icon>
+                            </MenuItem>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource Divider}" Margin="4,12,4,12" />
+
+                <!-- Navigation -->
+                <ItemsControl ItemsSource="{Binding NavItems}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:NavItem}">
+                            <Button Style="{StaticResource Button.Nav}"
+                                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    CommandParameter="{Binding Key}"
+                                    AutomationProperties.AutomationId="{Binding Key, StringFormat='Nav{0}'}"
+                                    AutomationProperties.Name="{Binding Title}">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:IconView Data="{Binding Icon, Converter={StaticResource ResourceKey}}" Width="19" Height="19" />
+                                    <TextBlock Text="{Binding Title}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Border>
+
+        <!-- ===================== Content ===================== -->
+        <Grid Grid.Column="1">
+            <ContentControl Content="{Binding CurrentPage}" Focusable="False" AutomationProperties.AutomationId="PageHost" />
+
+            <!-- Busy banner -->
+            <Border VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Padding="16,9" CornerRadius="20"
+                    Background="{DynamicResource Brush.Popup}" BorderBrush="{DynamicResource Brush.PopupBorder}" BorderThickness="1"
+                    Visibility="{Binding Status.IsBusy, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="BusyBanner">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.15" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Spinner}">
+                        <Path.LayoutTransform>
+                            <ScaleTransform ScaleX="0.75" ScaleY="0.75" />
+                        </Path.LayoutTransform>
+                    </Path>
+                    <TextBlock Text="{Binding Status.BusyText}" Margin="10,0,0,0" VerticalAlignment="Center" FontWeight="Medium" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===================== Footer / status bar ===================== -->
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource Brush.Footer}" BorderBrush="{DynamicResource Brush.Divider}"
+                BorderThickness="0,1,0,0" Padding="20,0" Height="38">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding FooterText}" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Brush.SubtleText}" />
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding ConnectionDetail}"
+                            AutomationProperties.AutomationId="ConnectionStatus" Background="Transparent">
+                    <controls:IconView Data="{StaticResource Icon.Database}" Width="16" Height="16" Foreground="{DynamicResource Brush.SubtleText}" />
+                    <TextBlock Text="{Binding ConnectionText}" Margin="8,0,8,0" FontSize="13" VerticalAlignment="Center" />
+                    <Ellipse Width="9" Height="9" VerticalAlignment="Center" Fill="{Binding Connection, Converter={StaticResource StateToBrush}}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="StatusMessage"
+                            Visibility="{Binding Status.Message, Converter={StaticResource HasValueToVisibility}}">
+                    <controls:IconView Data="{Binding Status.MessageKind, Converter={StaticResource StatusIcon}}" Width="16" Height="16"
+                                       Foreground="{Binding Status.MessageKind, Converter={StaticResource StateToBrush}}" />
+                    <TextBlock Text="{Binding Status.Message}" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center" MaxWidth="560"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Status.Message}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

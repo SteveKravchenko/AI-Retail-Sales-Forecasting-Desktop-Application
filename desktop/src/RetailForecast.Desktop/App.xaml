@@ -1,0 +1,27 @@
+<Application x:Class="RetailForecast.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="clr-namespace:RetailForecast.Desktop.Converters"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- Index 0 is the theme; ThemeService swaps it for Themes/Dark.xaml. -->
+                <ResourceDictionary Source="Themes/Light.xaml" />
+                <ResourceDictionary Source="Themes/Icons.xaml" />
+                <ResourceDictionary Source="Themes/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+            <converters:BoolToVisibilityConverter x:Key="InverseBoolToVisibility" Invert="True" />
+            <converters:HasValueToVisibilityConverter x:Key="HasValueToVisibility" />
+            <converters:HasValueToVisibilityConverter x:Key="NoValueToVisibility" Invert="True" />
+            <converters:InverseBoolConverter x:Key="InverseBool" />
+            <converters:StateToBrushConverter x:Key="StateToBrush" />
+            <converters:StatusIconConverter x:Key="StatusIcon" />
+            <converters:ThemeIconConverter x:Key="ThemeIcon" />
+            <converters:ResourceKeyConverter x:Key="ResourceKey" />
+            <converters:NullableBoolToBrushConverter x:Key="NullableBoolToBrush" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
