@@ -1,0 +1,65 @@
+{
+  "timezone": "America/New_York",
+  "maxPullRequestsPerDay": 3,
+  "autoMerge": true,
+  "mergeMethod": "squash",
+  "minReadyTasks": 5,
+  "maxFiles": 30,
+  "maxLines": 800,
+  "waitMinutes": 8,
+  "checks": [
+    {
+      "name": "clean install",
+      "run": "python3 -m venv --clear /tmp/autopilot-venv && /tmp/autopilot-venv/bin/pip install --quiet --disable-pip-version-check -r backend/requirements-dev.txt"
+    },
+    {
+      "name": "lint",
+      "run": "cd backend && /tmp/autopilot-venv/bin/ruff check . && /tmp/autopilot-venv/bin/ruff format --check ."
+    },
+    {
+      "name": "backend tests",
+      "run": "cd backend && /tmp/autopilot-venv/bin/python -m pytest -q"
+    },
+    {
+      "name": "autopilot tests",
+      "run": "node --test .autopilot/test/*.test.mjs"
+    }
+  ],
+  "ownerReview": [
+    ".github/**",
+    ".autopilot/*.mjs",
+    ".autopilot/config.json",
+    ".autopilot/RUNBOOK.md",
+    "backend/app/models.py",
+    "backend/sql/**",
+    "**/migrations/**",
+    "backend/packaging/**",
+    "installer/**",
+    "desktop/Directory.Build.props",
+    "LICENSE"
+  ],
+  "githubChecks": [
+    {
+      "paths": [
+        "backend/**",
+        "sample-data/**",
+        ".github/workflows/backend.yml"
+      ],
+      "names": [
+        "Lint & test (MySQL 8 + GPT-2)"
+      ]
+    },
+    {
+      "paths": [
+        "desktop/**",
+        "backend/**",
+        "sample-data/**",
+        ".github/workflows/desktop.yml"
+      ],
+      "names": [
+        "Core library & XAML lint (Linux)",
+        "WPF build, publish & UI smoke test (Windows)"
+      ]
+    }
+  ]
+}

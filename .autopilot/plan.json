@@ -1,0 +1,336 @@
+{
+  "goal": "Make AI Retail Sales Forecasting dependable enough for a retail buyer to order stock from: forecasts built on correctly read data, honest about uncertainty, secure on the user's PC, and easy to install, upgrade and support.",
+  "tasks": [
+    {
+      "id": "T001",
+      "status": "todo",
+      "title": "fix(ingest): read day-first dates in monthly files",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "A monthly export written as 01/02/2024 for 1 February is read month-first, because every value is also a valid US date. Confirmed: 24 months of sales collapse into 2 months, with no warning, and the forecast is built on them.",
+      "accept": [
+        "A day-first monthly file keeps all of its months",
+        "US month-first files are read as before",
+        "When both readings are possible, the upload shows a warning naming the one used",
+        "Tests cover monthly and daily files in both styles"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T002",
+      "status": "todo",
+      "title": "fix(ingest): report rows dropped because of extra columns",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "A row with an unquoted comma, such as a note saying 'big sale, 20% off', is dropped by the CSV reader and not counted. Confirmed: the upload reports 0 rejected rows, although the README promises that skipped rows are reported.",
+      "accept": [
+        "Dropped rows are counted in rejected_rows and explained in a warning",
+        "Extra commas that can only belong to the last text column are kept as part of it",
+        "Tests cover both cases"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T003",
+      "status": "todo",
+      "title": "fix(forecast): keep an unfinished last month out of training",
+      "area": "forecasting",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Exports are usually made mid-month, and the last month is then treated as complete. Confirmed: adding one sale dated 2 January to three full years moves the hold-out error from 0.2% to 557% and lowers the next forecast by about 11%.",
+      "accept": [
+        "A last month whose data stops well before the month ends is left out of training and back-testing",
+        "The user is told which month was left out and why",
+        "Monthly files dated on the first of the month are not affected",
+        "Tests cover daily, weekly and monthly data"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/app/services/dataset_service.py",
+        "backend/app/services/model_service.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T004",
+      "status": "todo",
+      "title": "fix(ingest): read 1.250 as 1250 in files with European numbers",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "A dot is always taken as a decimal point when there is no comma. Confirmed: a German file with 1.250 and 980 units totals 981.25 instead of 2230, with no warning.",
+      "accept": [
+        "The number style is decided for the whole column from its other values, the delimiter and the date style",
+        "Files with real decimals, such as 12.5 or 0.750, keep their values",
+        "Tests cover German, French and US files, and an ambiguous file that gives a warning"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T005",
+      "status": "todo",
+      "title": "fix(ingest): set aside rows whose year is clearly a typing mistake",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "One row dated 1924 instead of 2024 stretches the series to 1,222 months of mostly zero sales. Confirmed: accuracy falls to 8% and nothing points to the bad row.",
+      "accept": [
+        "Isolated dates far outside the rest of the file are skipped, counted and named in a warning",
+        "Long genuine histories are kept",
+        "Tests cover a single typo, several typos and a real 20-year history"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T006",
+      "status": "todo",
+      "title": "fix(api): refuse requests that come from other websites",
+      "area": "security",
+      "priority": 1,
+      "risk": "medium",
+      "why": "The local service answers any Host and accepts uploads from any Origin. Confirmed: a request with Origin https://evil.example stores a dataset, so a web page the buyer visits can write into their sales database, and DNS rebinding could read it.",
+      "accept": [
+        "Requests with an unknown Host or a foreign Origin get a 403 with a clear message",
+        "The desktop app and the /docs page still work, and extra hosts can be allowed by configuration",
+        "Tests cover allowed, foreign and missing headers",
+        "The installation guide documents the setting"
+      ],
+      "files": [
+        "backend/app/main.py",
+        "backend/app/config.py",
+        "backend/tests/test_api.py",
+        "docs/installation.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T007",
+      "status": "todo",
+      "title": "fix(ingest): reject infinite and impossible quantities",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Values such as inf, Infinity and 1e400 are accepted as units. Confirmed: the dataset is stored with an infinite total, which cannot be trained on and is not valid JSON.",
+      "accept": [
+        "Infinite values count as missing, with the existing warning",
+        "A test covers inf, Infinity, nan and 1e400"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T008",
+      "status": "todo",
+      "title": "feat(desktop): let buyers correct the detected columns",
+      "area": "import",
+      "priority": 2,
+      "risk": "medium",
+      "why": "When a column is detected wrongly, the error tells the user to provide a column mapping. The service accepts one, but the desktop app has no way to send it, so the only way out is editing the file by hand.",
+      "accept": [
+        "The Upload page lets the user choose the column for each field and upload again",
+        "The choice is sent as column_mapping and shown as chosen by the user",
+        "View model and API client tests cover it, and the user guide describes it"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/Services/ForecastApiClient.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/UploadViewModel.cs",
+        "desktop/src/RetailForecast.Desktop/Views/UploadView.xaml"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T009",
+      "status": "todo",
+      "title": "fix(desktop): start the service when port 8000 is taken",
+      "area": "startup",
+      "priority": 2,
+      "risk": "medium",
+      "why": "Port 8000 is popular with other software. If something else holds it, the service exits at once and the user is told only that it exited with code 1 and to read a log file.",
+      "accept": [
+        "With the default address, a free local port is chosen when 8000 is in use by another program",
+        "An address the user typed is never changed, and the message names the port conflict",
+        "Tests cover a free, a busy and a user-chosen port"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/Services/BackendProcessManager.cs"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T010",
+      "status": "todo",
+      "title": "build(backend): lock the service's package versions",
+      "area": "build",
+      "priority": 2,
+      "risk": "medium",
+      "why": "Requirements only set minimum versions, so every installer bundles whatever is newest that day. A breaking release of Prophet, pandas or PyTorch would reach users without any change in this repository.",
+      "accept": [
+        "Exact versions for the runtime and GPT-2 requirements are stored in lock files for Windows and Linux",
+        "CI and the installer script install from them, and the development guide explains how to update them",
+        "The installed versions pass the full test suite"
+      ],
+      "files": [
+        "backend/requirements.txt",
+        "backend/requirements-llm.txt",
+        "installer/build.ps1",
+        ".github/workflows/backend.yml"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T011",
+      "status": "todo",
+      "title": "ci: give workflows read-only access and update actions automatically",
+      "area": "security",
+      "priority": 2,
+      "risk": "medium",
+      "why": "The backend and desktop workflows do not limit their token, so they get whatever access the repository settings give, and nothing proposes updates for the actions they use. A compromised dependency in a test run would hold more access than it needs.",
+      "accept": [
+        "Both test workflows declare contents: read",
+        "Dependabot proposes updates for actions, pip and NuGet every week, grouped to limit noise"
+      ],
+      "files": [
+        ".github/workflows/backend.yml",
+        ".github/workflows/desktop.yml",
+        ".github/dependabot.yml"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T012",
+      "status": "todo",
+      "title": "feat(backend): upgrade existing databases safely between versions",
+      "area": "storage",
+      "priority": 2,
+      "risk": "high",
+      "why": "Tables are created with create_all, which never changes a table that already exists. The first release that adds a column will fail on every PC that already has data, and there is no supported way to upgrade.",
+      "accept": [
+        "Schema changes are versioned migrations that run at startup",
+        "A database made by version 1.0.0 is recognised and upgraded without losing data, proven by a test on MySQL and SQLite",
+        "A failed upgrade leaves the data usable and gives a clear message"
+      ],
+      "files": [
+        "backend/app/database.py",
+        "backend/app/models.py",
+        "backend/sql/schema.mysql.sql"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T013",
+      "status": "todo",
+      "title": "feat(forecast): report accuracy on months not used to choose the model",
+      "area": "forecasting",
+      "priority": 2,
+      "risk": "medium",
+      "why": "Up to four configurations are compared on one hold-out window, and the winner's error on that same window is shown as the model's accuracy. Choosing the best of several makes the number look better than buyers will see in practice.",
+      "accept": [
+        "Configurations are compared over several rolling windows when the history allows",
+        "The reported accuracy comes from months that were not used for the choice, or is labelled when the history is too short",
+        "Training time on the sample data stays within twice today's",
+        "The architecture guide explains the method"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
+        "docs/architecture.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T014",
+      "status": "todo",
+      "title": "feat(ingest): open Excel's Unicode Text exports",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Excel's 'Unicode Text' option saves UTF-16. Confirmed: such a file is refused as 'a binary file, not a CSV text file', although the content is an ordinary table.",
+      "accept": [
+        "UTF-16 files with a byte order mark are read in both byte orders",
+        "Real binary files are still refused",
+        "Tests cover both"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T015",
+      "status": "todo",
+      "title": "perf(ingest): use less memory for large sales files",
+      "area": "performance",
+      "priority": 3,
+      "risk": "medium",
+      "why": "A 39 MB file with 700,000 rows, inside the 50 MB limit, needs 1.2 GB of memory. On an office PC with 8 GB, also running MySQL and GPT-2, the upload can fail or stall the machine.",
+      "accept": [
+        "Peak memory for that file drops by at least 40%, with before and after figures in the pull request",
+        "Upload time does not get worse",
+        "Results are identical for the sample data and the existing tests"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/app/services/dataset_service.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T016",
+      "status": "todo",
+      "title": "fix(desktop): keep a damaged settings file for recovery",
+      "area": "reliability",
+      "priority": 3,
+      "risk": "low",
+      "why": "If settings.json cannot be read, the app starts with defaults and the next save overwrites the file. The database address and saved password are then gone without the user being told.",
+      "accept": [
+        "The unreadable file is kept under another name before defaults are used",
+        "The user sees a message saying that settings were reset and where the old file is",
+        "A test covers a damaged file"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/Services/AppSettings.cs"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T017",
+      "status": "todo",
+      "title": "test(backend): cover database outages and GPT-2 fallbacks",
+      "area": "tests",
+      "priority": 3,
+      "risk": "low",
+      "why": "Coverage is 94% overall but 81% for the database layer and 79% for the GPT-2 layer. The untested lines are the failure paths: creating a missing database, losing the connection, and falling back when the model cannot load.",
+      "accept": [
+        "Tests cover a connection lost between requests, a missing MySQL database, and GPT-2 failing to load",
+        "Both files reach at least 90% without excluding lines"
+      ],
+      "files": [
+        "backend/tests/test_database.py",
+        "backend/tests/test_llm_preprocessor.py"
+      ],
+      "dependsOn": []
+    }
+  ]
+}
