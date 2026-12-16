@@ -184,9 +184,57 @@ def test_negative_units_and_future_rows_warned():
 
 
 def test_duplicate_and_blank_headers_are_made_unique():
-    frame, _, _ = read_csv_bytes(b"Date,Units,Units,\n2024-01-01,1,2,x\n")
+    frame = read_csv_bytes(b"Date,Units,Units,\n2024-01-01,1,2,x\n").frame
     assert len(set(frame.columns)) == 4
     assert list(frame.columns)[:2] == ["Date", "Units"]
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_unquoted_comma_in_a_note_keeps_the_row(position):
+    rows = ["2024-01-01,5,ok", "2024-01-02,7,ok"]
+    rows.insert(position, "2024-01-03,6,big sale, 20% off")
+    parsed = parse_sales_csv(("Date,Units,Notes\n" + "\n".join(rows) + "\n").encode())
+    assert parsed.rejected_rows == 0
+    assert parsed.frame["units"].sum() == 18
+    assert "big sale, 20% off" in set(parsed.frame["note"])
+
+
+def test_unquoted_thousands_separator_is_put_back_together():
+    parsed = parse_sales_csv(b"Date,Units\n2024-01-01,950\n2024-01-02,1,250\n2024-01-03,980\n")
+    assert list(parsed.frame["units"]) == [950, 1250, 980]
+
+
+def test_rows_that_could_be_read_in_several_ways_are_skipped_and_counted():
+    # "Shirt, blue" could belong to the product, or "blue" to the category: guessing would corrupt the data.
+    data = b"Date,Product,Category,Units\n2024-01-01,Shoe,Footwear,5\n2024-01-02,Shirt, blue,Apparel,6\n"
+    parsed = parse_sales_csv(data)
+    assert parsed.total_rows == 2
+    assert parsed.rejected_rows == 1
+    assert [
+        w for w in parsed.warnings if "1 row(s) skipped" in w and "more values than the header" in w and "line 3" in w
+    ]
+
+
+def test_trailing_delimiters_do_not_shift_the_columns():
+    parsed = parse_sales_csv(b"Date,Units\n2024-01-01,5,\n2024-01-02,6,,\n")
+    assert list(parsed.frame["units"]) == [5, 6]
+    assert parsed.warnings == []
+
+
+def test_short_rows_leave_the_missing_fields_empty():
+    parsed = parse_sales_csv(b"Date,Units,Product\n2024-01-01,5\n2024-01-02,6,Shoe\n")
+    assert parsed.frame["product"].isna().tolist() == [True, False]
+    assert parsed.rejected_rows == 0
+
+
+def test_file_whose_rows_never_match_the_header_is_explained():
+    with pytest.raises(CsvValidationError, match="more values than the header"):
+        parse_sales_csv(b"Date,Units\n2024-01-01,a,b,5\n2024-01-02,c,d,6\n")
+
+
+def test_unclosed_quote_names_the_line():
+    with pytest.raises(CsvValidationError, match="line 3"):
+        parse_sales_csv(b'Date,Units,Notes\n2024-01-01,5,ok\n2024-01-02,6,"open' + b"x" * 140_000)
 
 
 def test_sniff_delimiter_tab_and_pipe():

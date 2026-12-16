@@ -24,7 +24,7 @@
     },
     {
       "id": "T002",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): report rows dropped because of extra columns",
       "area": "import",
       "priority": 1,
@@ -39,7 +39,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-16"
     },
     {
       "id": "T003",

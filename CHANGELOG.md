@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 
 - Monthly files with day-first dates such as `01/02/2024` for 1 February no longer lose most of their months. When the
   day order is not certain, the upload says how the dates were read.
+- Rows with an unquoted comma are repaired when only one reading makes sense, and otherwise counted and explained. They
+  used to disappear without a trace.
+- A file is no longer refused when its first row holds an unquoted comma or its lines end with extra commas.
 
 ## [1.0.0] - 2026-12-16
 
