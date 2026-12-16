@@ -40,9 +40,12 @@ UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 OutputDir={#OutputDir}
 OutputBaseFilename=RetailSalesForecasting-Setup-{#AppVersion}
-Compression=lzma2/ultra64
+; The bundled service includes PyTorch (torch_cpu.dll alone is ~250 MB). Compress in Inno Setup's separate
+; 64-bit LZMA process: inside the 32-bit compiler, large dictionaries run out of address space.
+Compression=lzma2/max
 SolidCompression=yes
-LZMANumBlockThreads=4
+LZMAUseSeparateProcess=yes
+LZMANumBlockThreads=2
 CloseApplications=yes
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
