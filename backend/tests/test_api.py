@@ -1,0 +1,340 @@
+"""End-to-end tests of the REST API (SQLite always, MySQL when RSF_TEST_MYSQL_URL is set)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+from app.config import Settings
+from app.main import create_app
+from app.models import Base
+from app.services.llm_preprocessor import LlmPreprocessor
+
+from .conftest import MYSQL_URL, HashingEncoder, monthly_csv
+
+BACKENDS = ["sqlite"] + (["mysql"] if MYSQL_URL else [])
+
+
+def _reset_mysql(url: str) -> None:
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+        Base.metadata.drop_all(conn)
+        conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+    engine.dispose()
+
+
+@pytest.fixture(params=BACKENDS)
+def client(request, tmp_path):
+    if request.param == "mysql":
+        _reset_mysql(MYSQL_URL)
+        url = MYSQL_URL
+    else:
+        url = f"sqlite:///{tmp_path / 'test.db'}"
+    settings = Settings(database_url=url, data_dir=tmp_path / "data", llm_enabled=True, max_upload_mb=10)
+    app = create_app(settings, preprocessor=LlmPreprocessor(HashingEncoder(), enabled=True))
+    with TestClient(app) as test_client:
+        test_client.backend = request.param  # type: ignore[attr-defined]
+        yield test_client
+
+
+def upload(client, data: bytes, filename: str = "historical_sales_data.csv", **form):
+    return client.post("/api/v1/datasets", files={"file": (filename, data, "text/csv")}, data=form)
+
+
+@pytest.fixture
+def dataset(client, sample_csv):
+    response = upload(client, sample_csv)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.fixture
+def model(client, dataset):
+    response = client.post("/api/v1/models/train", json={"dataset_id": dataset["id"]})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_health_reports_database_and_engines(client):
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["database"]["connected"] is True
+    assert body["database"]["engine"] == ("MySQL" if client.backend == "mysql" else "SQLite")
+    assert body["database"]["version"]
+    assert body["forecasting_engine"] == "prophet"
+    assert body["llm"]["enabled"] is True
+    assert body["version"] == "1.0.0"
+    assert client.get("/api/v1/health").status_code == 200
+
+
+def test_upload_dataset_runs_preprocessing(client, dataset):
+    assert dataset["original_filename"] == "historical_sales_data.csv"
+    assert dataset["name"] == "historical_sales_data"
+    assert dataset["rejected_rows"] == 6
+    assert dataset["row_count"] > 20000
+    assert dataset["date_min"] == "2022-01-01" and dataset["date_max"] == "2024-12-31"
+    assert dataset["month_count"] == 36
+    assert dataset["category_count"] == 6
+    assert sorted(dataset["categories"]) == [
+        "Apparel",
+        "Electronics",
+        "Grocery",
+        "Health & Beauty",
+        "Home & Garden",
+        "Toys & Games",
+    ]
+    pre = dataset["preprocessing"]
+    assert pre["engine"] == "gpt2"
+    assert pre["categories"]["raw_count"] > pre["categories"]["normalized_count"]
+    labels = pre["notes"]["label_counts"]
+    assert labels["promotion"] > 0 and labels["disruption"] > 0 and labels["holiday"] > 0
+    assert dataset["column_mapping"]["units"] == "Units Sold"
+    assert len(dataset["warnings"]) == 2
+
+
+def test_upload_with_name_and_mapping_override(client):
+    data = b"Day,Qty\n2024-01-01,5\n2024-02-01,6\n"
+    response = upload(client, data, "x.csv", name="My data", column_mapping=json.dumps({"date": "Day", "units": "Qty"}))
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["name"] == "My data"
+    assert body["preprocessing"]["column_mapping_methods"] == {"date": "override", "units": "override"}
+
+
+@pytest.mark.parametrize(
+    "data,filename,form,status,fragment",
+    [
+        (b"a,b\n1,2\n", "bad.csv", {}, 422, "Could not find"),
+        (b"Date,Units\n2024-01-01,1\n", "data.xlsx", {}, 422, "Only .csv"),
+        (b"Date,Units\n2024-01-01,1\n", "d.csv", {"column_mapping": "{oops"}, 422, "JSON object"),
+        (b"Date,Units\n2024-01-01,1\n", "d.csv", {"column_mapping": "[1]"}, 422, "map field names"),
+        (b"", "empty.csv", {}, 422, "empty"),
+    ],
+)
+def test_upload_validation_errors(client, data, filename, form, status, fragment):
+    response = upload(client, data, filename, **form)
+    assert response.status_code == status
+    assert fragment in response.json()["detail"]
+
+
+def test_upload_size_limit(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'x.db'}", data_dir=tmp_path, max_upload_mb=0)
+    with TestClient(create_app(settings, preprocessor=LlmPreprocessor(None, enabled=False))) as small:
+        response = upload(small, b"Date,Units\n2024-01-01,1\n")
+        assert response.status_code == 413
+
+
+def test_dataset_queries(client, dataset):
+    listing = client.get("/api/v1/datasets").json()
+    assert [d["id"] for d in listing] == [dataset["id"]]
+    assert listing[0]["month_count"] == 36
+    detail = client.get(f"/api/v1/datasets/{dataset['id']}").json()
+    assert detail["categories"] == dataset["categories"]
+    monthly = client.get(f"/api/v1/datasets/{dataset['id']}/monthly").json()
+    assert len(monthly["points"]) == 36
+    assert monthly["points"][0]["month"] == "2022-01-01"
+    assert sum(p["units"] for p in monthly["points"]) == pytest.approx(dataset["total_units"])
+    assert any(p["promo_intensity"] > 0 for p in monthly["points"])
+    cat = client.get(f"/api/v1/datasets/{dataset['id']}/monthly", params={"scope": "Electronics"}).json()
+    assert cat["scope"] == "Electronics" and len(cat["points"]) == 36
+    assert client.get("/api/v1/datasets/9999").status_code == 404
+    assert client.get(f"/api/v1/datasets/{dataset['id']}/monthly", params={"scope": "Nope"}).status_code == 404
+
+
+def test_train_model(client, model, dataset):
+    assert model["engine"] == "prophet"
+    assert model["status"] == "trained"
+    assert model["use_llm_features"] == bool(model["metrics"]["regressors"])
+    assert model["training_months"] == 36
+    assert model["training_start"] == "2022-01-01" and model["training_end"] == "2024-12-01"
+    metrics = model["metrics"]
+    assert 0 < metrics["mape"] < 25
+    assert "baseline" in metrics and "llm_improvement_pct" in metrics
+    assert metrics["mape"] <= metrics["baseline"]["mape"]
+    assert len(metrics["candidates"]) == 4
+    assert model["dataset_name"] == dataset["name"]
+    assert client.get(f"/api/v1/models/{model['id']}").json()["id"] == model["id"]
+    assert [m["id"] for m in client.get("/api/v1/models", params={"dataset_id": dataset["id"]}).json()] == [model["id"]]
+
+
+def test_train_options_and_errors(client, dataset):
+    response = client.post(
+        "/api/v1/models/train",
+        json={
+            "dataset_id": dataset["id"],
+            "scope": "Toys & Games",
+            "use_llm_features": False,
+            "seasonality_mode": "multiplicative",
+            "holdout_months": 3,
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["scope"] == "Toys & Games" and body["use_llm_features"] is False
+    assert body["metrics"]["holdout_months"] == 3
+    assert client.post("/api/v1/models/train", json={"dataset_id": 999}).status_code == 404
+    assert client.post("/api/v1/models/train", json={"dataset_id": dataset["id"], "scope": "Nope"}).status_code == 404
+    assert (
+        client.post("/api/v1/models/train", json={"dataset_id": dataset["id"], "seasonality_mode": "x"}).status_code
+        == 422
+    )
+
+    short = upload(client, monthly_csv(4), "short.csv").json()
+    response = client.post("/api/v1/models/train", json={"dataset_id": short["id"]})
+    assert response.status_code == 422
+    assert "At least 6 months" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("horizon", [3, 6, 12])
+def test_generate_forecast(client, dataset, model, horizon):
+    response = client.post(
+        "/api/v1/forecasts",
+        json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": 1, "horizon_months": horizon},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["horizon_months"] == horizon
+    assert body["model_id"] == model["id"]
+    assert len(body["points"]) == horizon
+    assert body["points"][0]["month"] == "2025-01-01"
+    assert body["end_month"] == body["points"][-1]["month"]
+    assert all(p["lower"] <= p["predicted"] <= p["upper"] for p in body["points"])
+    assert all(p["actual"] is None for p in body["points"])
+    assert body["total_predicted"] == pytest.approx(sum(p["predicted"] for p in body["points"]))
+    assert len(body["history"]) == 12 and body["history"][-1]["month"] == "2024-12-01"
+    assert body["used_llm_features"] == model["use_llm_features"]
+    assert body["accuracy"] == model["metrics"]["accuracy"]
+
+
+def test_forecast_overlapping_history_includes_actuals(client, dataset, model):
+    body = client.post(
+        "/api/v1/forecasts", json={"model_id": model["id"], "start_year": 2024, "start_month": 10, "horizon_months": 6}
+    ).json()
+    actuals = [p["actual"] for p in body["points"]]
+    assert all(a is not None for a in actuals[:3]) and all(a is None for a in actuals[3:])
+
+
+def test_forecast_errors(client, dataset, model):
+    def post(**payload):
+        return client.post(
+            "/api/v1/forecasts", json={"start_year": 2025, "start_month": 1, "horizon_months": 3, **payload}
+        )
+
+    assert post(dataset_id=dataset["id"], horizon_months=4).status_code == 422
+    assert post(dataset_id=dataset["id"], start_month=13).status_code == 422
+    assert post().status_code == 422
+    assert post(dataset_id=dataset["id"], start_year=2019).status_code == 422
+    assert post(dataset_id=dataset["id"], start_year=2040).status_code == 422
+    assert post(model_id=999).status_code == 404
+    assert post(dataset_id=999).status_code == 404
+    assert post(dataset_id=dataset["id"], scope="Apparel").status_code == 404  # no model for that scope
+    other = upload(client, monthly_csv(24), "other.csv").json()
+    assert post(dataset_id=other["id"]).status_code == 404
+    assert post(dataset_id=other["id"], model_id=model["id"]).status_code == 422
+
+
+def test_forecast_history_export_and_delete(client, dataset, model):
+    ids = []
+    for month in (1, 4):
+        ids.append(
+            client.post(
+                "/api/v1/forecasts",
+                json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": month, "horizon_months": 3},
+            ).json()["id"]
+        )
+    listing = client.get("/api/v1/forecasts").json()
+    assert listing["total"] == 2
+    assert [f["id"] for f in listing["items"]] == list(reversed(ids))
+    assert listing["items"][0]["dataset_name"] == dataset["name"]
+    assert client.get("/api/v1/forecasts", params={"limit": 1}).json()["items"][0]["id"] == ids[1]
+    assert client.get("/api/v1/forecasts", params={"dataset_id": 999}).json()["total"] == 0
+
+    detail = client.get(f"/api/v1/forecasts/{ids[0]}").json()
+    assert len(detail["points"]) == 3
+    csv_response = client.get(f"/api/v1/forecasts/{ids[0]}/export.csv")
+    assert csv_response.status_code == 200
+    lines = csv_response.text.strip().splitlines()
+    assert lines[0].startswith("Month,Predicted Sales (Units)")
+    assert lines[1].startswith("2025-01,") and len(lines) == 4
+
+    assert client.delete(f"/api/v1/forecasts/{ids[0]}").status_code == 204
+    assert client.get(f"/api/v1/forecasts/{ids[0]}").status_code == 404
+    assert client.delete(f"/api/v1/forecasts/{ids[0]}").status_code == 404
+    assert client.get("/api/v1/forecasts").json()["total"] == 1
+
+
+def test_delete_model_and_dataset_cascade(client, dataset, model):
+    client.post("/api/v1/forecasts", json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": 1})
+    assert client.delete(f"/api/v1/models/{model['id']}").status_code == 204
+    assert client.get("/api/v1/forecasts").json()["total"] == 0
+    assert client.get(f"/api/v1/models/{model['id']}").status_code == 404
+    client.post("/api/v1/models/train", json={"dataset_id": dataset["id"]})
+    assert client.delete(f"/api/v1/datasets/{dataset['id']}").status_code == 204
+    assert client.get("/api/v1/datasets").json() == []
+    assert client.get("/api/v1/models").json() == []
+    assert client.delete(f"/api/v1/datasets/{dataset['id']}").status_code == 404
+
+
+def test_settings_round_trip(client):
+    defaults = client.get("/api/v1/settings").json()
+    assert defaults == {
+        "llm_enabled": True,
+        "default_horizon_months": 3,
+        "interval_width": 0.8,
+        "history_months_in_chart": 12,
+    }
+    updated = client.put("/api/v1/settings", json={"default_horizon_months": 12, "interval_width": 0.9}).json()
+    assert updated["default_horizon_months"] == 12 and updated["interval_width"] == 0.9
+    assert client.get("/api/v1/settings").json() == updated
+    assert client.put("/api/v1/settings", json={"default_horizon_months": 5}).status_code == 422
+    assert client.put("/api/v1/settings", json={"interval_width": 2}).status_code == 422
+
+
+def test_llm_toggle_switches_preprocessing_engine(client, sample_csv):
+    client.put("/api/v1/settings", json={"llm_enabled": False})
+    body = upload(client, sample_csv).json()
+    assert body["preprocessing"]["engine"] == "lexicon"
+    model = client.post("/api/v1/models/train", json={"dataset_id": body["id"]}).json()
+    assert model["use_llm_features"] is False
+    notes = client.post("/api/v1/preprocessing/classify-notes", json={"notes": ["BOGO weekend"]}).json()
+    assert notes["engine"] == "lexicon"
+
+
+def test_dashboard_summary(client, dataset, model):
+    client.post("/api/v1/forecasts", json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": 1})
+    summary = client.get("/api/v1/dashboard/summary").json()
+    assert (summary["dataset_count"], summary["model_count"], summary["forecast_count"]) == (1, 1, 1)
+    assert summary["latest_dataset"]["id"] == dataset["id"]
+    assert summary["latest_model"]["id"] == model["id"]
+    assert summary["latest_forecast"]["start_month"] == "2025-01-01"
+
+
+def test_classify_notes_endpoint(client):
+    response = client.post(
+        "/api/v1/preprocessing/classify-notes", json={"notes": ["Flash sale 25% off", "Store closed - flood", " "]}
+    )
+    body = response.json()
+    assert body["engine"] == "gpt2"
+    assert [r["label"] for r in body["results"]] == ["promotion", "disruption", "other"]
+    assert client.post("/api/v1/preprocessing/classify-notes", json={"notes": []}).status_code == 422
+
+
+def test_database_unavailable_returns_503(tmp_path):
+    settings = Settings(
+        database_url="mysql+pymysql://nobody:wrong@127.0.0.1:1/none?connect_timeout=1",
+        data_dir=tmp_path,
+        llm_enabled=False,
+    )
+    with TestClient(create_app(settings)) as offline:
+        health = offline.get("/health").json()
+        assert health["status"] == "degraded"
+        assert health["database"]["connected"] is False
+        assert health["database"]["engine"] == "MySQL"
+        assert health["database"]["error"]
+        response = offline.get("/api/v1/datasets")
+        assert response.status_code == 503
+        assert "MySQL database is not reachable" in response.json()["detail"]
