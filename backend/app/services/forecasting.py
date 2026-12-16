@@ -1,0 +1,456 @@
+"""Monthly sales forecasting engines.
+
+``ProphetEngine`` is the production model. ``SeasonalTrendEngine`` is a small
+linear trend + month-of-year model used automatically when Prophet is not
+installed or cannot fit the series, so the desktop application never ends up
+without a forecast.
+
+Both engines accept optional *extra regressors* produced by the GPT-2
+preprocessing step:
+
+``promo_intensity``      share of the month's sales records flagged as promotions
+``disruption_intensity`` share flagged as stock-outs / closures / outages
+
+For future months the promotion intensity is taken from the historical
+calendar-month profile (retail promotions are largely seasonal and planned)
+and disruptions are assumed not to occur.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from statistics import NormalDist
+
+import numpy as np
+import pandas as pd
+
+log = logging.getLogger(__name__)
+
+REGRESSORS = ("promo_intensity", "disruption_intensity")
+
+
+class ForecastingError(RuntimeError):
+    pass
+
+
+def prophet_available() -> bool:
+    try:
+        import prophet  # noqa: F401, PLC0415
+    except Exception:  # pragma: no cover - depends on environment
+        return False
+    return True
+
+
+def prophet_version() -> str | None:
+    try:
+        import prophet  # noqa: PLC0415
+    except Exception:  # pragma: no cover
+        return None
+    return getattr(prophet, "__version__", "unknown")
+
+
+@dataclass
+class TrainingOptions:
+    use_llm_features: bool = True
+    holdout_months: int | None = None
+    seasonality_mode: str = "auto"  # "auto" | "additive" | "multiplicative"
+    changepoint_prior_scale: float = 0.05
+    interval_width: float = 0.8
+    engine: str = "auto"  # "auto" | "prophet" | "seasonal_trend"
+
+
+@dataclass
+class TrainingResult:
+    engine: str
+    payload: str
+    metrics: dict
+    params: dict
+    regressor_profile: dict
+    regressors: list[str]
+    training_start: pd.Timestamp
+    training_end: pd.Timestamp
+    training_months: int
+    duration_ms: int
+    warnings: list[str] = field(default_factory=list)
+
+
+# ------------------------------------------------------------------- utilities
+
+
+def month_start(ts) -> pd.Timestamp:
+    ts = pd.Timestamp(ts)
+    return pd.Timestamp(year=ts.year, month=ts.month, day=1)
+
+
+def month_range(start, periods: int) -> pd.DatetimeIndex:
+    return pd.date_range(month_start(start), periods=periods, freq="MS")
+
+
+def complete_monthly(history: pd.DataFrame) -> pd.DataFrame:
+    """Ensure a continuous monthly index (missing months become 0 sales)."""
+    history = history.copy()
+    history["ds"] = history["ds"].map(month_start)
+    history = history.groupby("ds", as_index=False).sum(numeric_only=True)
+    full = pd.date_range(history["ds"].min(), history["ds"].max(), freq="MS")
+    history = history.set_index("ds").reindex(full).rename_axis("ds").reset_index()
+    history["y"] = history["y"].fillna(0.0)
+    for reg in REGRESSORS:
+        if reg in history:
+            history[reg] = history[reg].fillna(0.0)
+    return history
+
+
+def compute_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:
+    actual = np.asarray(actual, dtype=float)
+    predicted = np.asarray(predicted, dtype=float)
+    err = predicted - actual
+    nonzero = np.abs(actual) > 1e-9
+    mape = float(np.mean(np.abs(err[nonzero]) / np.abs(actual[nonzero])) * 100) if nonzero.any() else None
+    denom = np.abs(actual) + np.abs(predicted)
+    smape = float(np.mean(np.where(denom > 0, 2 * np.abs(err) / np.where(denom > 0, denom, 1), 0)) * 100)
+    result = {
+        "mape": round(mape, 3) if mape is not None else None,
+        "smape": round(smape, 3),
+        "mae": round(float(np.mean(np.abs(err))), 3),
+        "rmse": round(float(math.sqrt(np.mean(err**2))), 3),
+    }
+    result["accuracy"] = round(max(0.0, 100.0 - (mape if mape is not None else smape)), 2)
+    return result
+
+
+def regressor_profile(history: pd.DataFrame, regressors: list[str]) -> dict:
+    """Calendar-month averages used as future regressor values."""
+    profile: dict[str, dict[str, float]] = {}
+    months = history["ds"].dt.month
+    for reg in regressors:
+        if reg == "disruption_intensity":
+            profile[reg] = {str(m): 0.0 for m in range(1, 13)}
+            continue
+        means = history.groupby(months)[reg].mean()
+        overall = float(history[reg].mean())
+        profile[reg] = {str(m): round(float(means.get(m, overall)), 6) for m in range(1, 13)}
+    return profile
+
+
+def future_regressors(months: pd.DatetimeIndex, profile: dict) -> pd.DataFrame:
+    frame = pd.DataFrame({"ds": months})
+    for reg, by_month in profile.items():
+        frame[reg] = [float(by_month.get(str(m.month), 0.0)) for m in months]
+    return frame
+
+
+def active_regressors(history: pd.DataFrame, use_llm_features: bool) -> list[str]:
+    if not use_llm_features:
+        return []
+    return [r for r in REGRESSORS if r in history and float(history[r].std(ddof=0) or 0.0) > 1e-9]
+
+
+# --------------------------------------------------------------------- engines
+
+
+class ProphetEngine:
+    name = "prophet"
+
+    def __init__(self, options: TrainingOptions):
+        self.options = options
+        self.model = None
+        self.regressors: list[str] = []
+
+    @staticmethod
+    def _quiet() -> None:
+        for name in ("cmdstanpy", "prophet", "prophet.plot"):
+            logging.getLogger(name).setLevel(logging.WARNING)
+
+    def fit(self, history: pd.DataFrame, regressors: list[str]) -> ProphetEngine:
+        self._quiet()
+        from prophet import Prophet  # noqa: PLC0415
+
+        n = len(history)
+        if n >= 24:
+            yearly = 6
+        elif n >= 12:
+            yearly = 3
+        else:
+            yearly = False
+        model = Prophet(
+            growth="linear",
+            yearly_seasonality=yearly,
+            weekly_seasonality=False,
+            daily_seasonality=False,
+            seasonality_mode=self.options.seasonality_mode,
+            changepoint_prior_scale=self.options.changepoint_prior_scale,
+            interval_width=self.options.interval_width,
+            uncertainty_samples=300,
+        )
+        for reg in regressors:
+            model.add_regressor(reg, mode=self.options.seasonality_mode)
+        model.fit(history[["ds", "y", *regressors]])
+        self.model = model
+        self.regressors = list(regressors)
+        return self
+
+    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
+        if self.model is None:
+            raise ForecastingError("Model has not been fitted.")
+        out = self.model.predict(frame[["ds", *self.regressors]])
+        return out[["ds", "yhat", "yhat_lower", "yhat_upper"]]
+
+    def to_payload(self) -> str:
+        from prophet.serialize import model_to_json  # noqa: PLC0415
+
+        return json.dumps({"engine": self.name, "regressors": self.regressors, "model": model_to_json(self.model)})
+
+    @classmethod
+    def from_payload(cls, payload: dict, options: TrainingOptions) -> ProphetEngine:
+        cls._quiet()
+        from prophet.serialize import model_from_json  # noqa: PLC0415
+
+        engine = cls(options)
+        engine.model = model_from_json(payload["model"])
+        engine.regressors = list(payload.get("regressors", []))
+        return engine
+
+
+class SeasonalTrendEngine:
+    """Ordinary least squares on linear trend + month-of-year dummies + regressors."""
+
+    name = "seasonal_trend"
+
+    def __init__(self, options: TrainingOptions):
+        self.options = options
+        self.state: dict | None = None
+
+    def _design(self, ds: pd.Series, extra: pd.DataFrame | None, origin: pd.Timestamp, seasonal: bool) -> np.ndarray:
+        t = ((ds.dt.year - origin.year) * 12 + (ds.dt.month - origin.month)).to_numpy(dtype=float)
+        cols = [np.ones_like(t), t]
+        if seasonal:
+            for m in range(2, 13):
+                cols.append((ds.dt.month == m).to_numpy(dtype=float))
+        if extra is not None:
+            for reg in self.state["regressors"] if self.state else []:
+                cols.append(extra[reg].to_numpy(dtype=float))
+        return np.column_stack(cols)
+
+    def fit(self, history: pd.DataFrame, regressors: list[str]) -> SeasonalTrendEngine:
+        origin = month_start(history["ds"].min())
+        seasonal = len(history) >= 18
+        self.state = {"origin": origin.isoformat(), "seasonal": seasonal, "regressors": list(regressors)}
+        X = self._design(history["ds"], history, origin, seasonal)
+        y = history["y"].to_numpy(dtype=float)
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        resid = y - X @ coef
+        dof = max(1, len(y) - X.shape[1])
+        sigma = float(np.sqrt(np.sum(resid**2) / dof)) if len(y) > 1 else float(abs(y[0]) * 0.1)
+        self.state.update({"coef": coef.tolist(), "sigma": sigma, "n": int(len(y))})
+        return self
+
+    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
+        if self.state is None:
+            raise ForecastingError("Model has not been fitted.")
+        origin = pd.Timestamp(self.state["origin"])
+        X = self._design(frame["ds"], frame, origin, self.state["seasonal"])
+        yhat = X @ np.asarray(self.state["coef"])
+        z = NormalDist().inv_cdf(0.5 + self.options.interval_width / 2)
+        steps = np.maximum(
+            0, ((frame["ds"].dt.year - origin.year) * 12 + frame["ds"].dt.month - origin.month) - self.state["n"] + 1
+        )
+        spread = z * self.state["sigma"] * np.sqrt(1 + steps.to_numpy(dtype=float) / max(1, self.state["n"]))
+        return pd.DataFrame(
+            {"ds": frame["ds"].values, "yhat": yhat, "yhat_lower": yhat - spread, "yhat_upper": yhat + spread}
+        )
+
+    def to_payload(self) -> str:
+        return json.dumps({"engine": self.name, "state": self.state, "regressors": self.state["regressors"]})
+
+    @classmethod
+    def from_payload(cls, payload: dict, options: TrainingOptions) -> SeasonalTrendEngine:
+        engine = cls(options)
+        engine.state = payload["state"]
+        return engine
+
+
+def _make_engine(name: str, options: TrainingOptions):
+    if name == "prophet":
+        return ProphetEngine(options)
+    if name == "seasonal_trend":
+        return SeasonalTrendEngine(options)
+    raise ForecastingError(f"Unknown forecasting engine '{name}'.")
+
+
+def load_engine(payload_text: str, options: TrainingOptions):
+    payload = json.loads(payload_text)
+    name = payload.get("engine")
+    if name == "prophet":
+        return ProphetEngine.from_payload(payload, options)
+    if name == "seasonal_trend":
+        return SeasonalTrendEngine.from_payload(payload, options)
+    raise ForecastingError(f"Unknown forecasting engine '{name}' in stored model.")
+
+
+def _fit_with_fallback(history: pd.DataFrame, regressors: list[str], options: TrainingOptions, warnings: list[str]):
+    preferred = options.engine
+    if preferred == "auto":
+        preferred = "prophet" if prophet_available() else "seasonal_trend"
+    try:
+        return _make_engine(preferred, options).fit(history, regressors)
+    except Exception as exc:
+        if preferred == "seasonal_trend" or options.engine == "prophet":
+            raise ForecastingError(f"Model training failed: {exc}") from exc
+        log.exception("Prophet failed, using seasonal-trend fallback")
+        warnings.append(f"Prophet could not fit this series ({type(exc).__name__}); used the seasonal-trend fallback.")
+        return SeasonalTrendEngine(options).fit(history, regressors)
+
+
+def engine_regressors(engine) -> list[str]:
+    if isinstance(engine, ProphetEngine):
+        return list(engine.regressors)
+    return list((engine.state or {}).get("regressors", []))
+
+
+def _predict_frame(engine, months: pd.DatetimeIndex, profile: dict) -> pd.DataFrame:
+    frame = future_regressors(months, profile)
+    for reg in engine_regressors(engine):
+        if reg not in frame:
+            frame[reg] = 0.0
+    return frame
+
+
+def default_holdout(n: int) -> int:
+    return int(min(6, max(1, n // 5)))
+
+
+def backtest(history: pd.DataFrame, options: TrainingOptions, holdout: int) -> dict:
+    """Fit on all but the last *holdout* months and score on those months."""
+    train, test = history.iloc[:-holdout], history.iloc[-holdout:]
+    regs = active_regressors(train, options.use_llm_features)
+    warnings: list[str] = []
+    engine = _fit_with_fallback(train, regs, options, warnings)
+    profile = regressor_profile(train, regs)
+    pred = engine.predict(_predict_frame(engine, pd.DatetimeIndex(test["ds"]), profile))
+    yhat = np.clip(pred["yhat"].to_numpy(), 0, None)
+    metrics = compute_metrics(test["y"].to_numpy(), yhat)
+    metrics["engine"] = engine.name
+    metrics["regressors"] = regs
+    return metrics
+
+
+def _error(metrics: dict) -> float:
+    value = metrics["mape"] if metrics.get("mape") is not None else metrics["smape"]
+    return float(value)
+
+
+def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) -> TrainingResult:
+    """Train a model on a monthly series with columns ``ds``, ``y`` and optional regressors.
+
+    Model selection: every candidate configuration (seasonality mode x with /
+    without GPT-2 event regressors) is back-tested on the same hold-out window
+    and the most accurate one is refitted on the full history. The reported
+    metrics are those of the selected configuration; ``baseline`` holds the
+    best configuration *without* GPT-2 features so the benefit of the LLM
+    preprocessing is always visible.
+    """
+    started = time.perf_counter()
+    if history.empty:
+        raise ForecastingError("There is no sales history to train on.")
+    history = complete_monthly(history)
+    n = len(history)
+    if n < min_months:
+        raise ForecastingError(
+            f"At least {min_months} months of sales history are required to train a model; this data covers {n}."
+        )
+    warnings: list[str] = []
+    holdout = options.holdout_months or default_holdout(n)
+    holdout = int(max(1, min(holdout, n - min_months // 2 - 1)))
+
+    modes = ["additive", "multiplicative"] if options.seasonality_mode == "auto" else [options.seasonality_mode]
+    llm_choices = [True, False] if options.use_llm_features and active_regressors(history, True) else [False]
+    chosen_mode, chosen_llm = modes[0], llm_choices[0]
+    metrics: dict = {"holdout_months": holdout}
+
+    if n - holdout >= 3:
+        candidates = []
+        for use_llm in llm_choices:
+            for mode in modes:
+                candidate = TrainingOptions(
+                    **{**options.__dict__, "seasonality_mode": mode, "use_llm_features": use_llm}
+                )
+                result = backtest(history, candidate, holdout)
+                if use_llm and not result["regressors"]:
+                    continue  # regressors constant inside the training window
+                candidates.append({"seasonality_mode": mode, "use_llm_features": use_llm, **result})
+        best = min(candidates, key=lambda c: (_error(c), not c["use_llm_features"]))
+        chosen_mode, chosen_llm = best["seasonality_mode"], best["use_llm_features"]
+        keys = ("mape", "smape", "mae", "rmse", "accuracy")
+        metrics.update({k: best[k] for k in keys})
+        metrics["candidates"] = [
+            {
+                "seasonality_mode": c["seasonality_mode"],
+                "use_llm_features": c["use_llm_features"],
+                "mape": c["mape"],
+                "smape": c["smape"],
+            }
+            for c in candidates
+        ]
+        with_llm = [c for c in candidates if c["use_llm_features"]]
+        without = [c for c in candidates if not c["use_llm_features"]]
+        if with_llm and without:
+            base = min(without, key=_error)
+            llm_best = min(with_llm, key=_error)
+            metrics["baseline"] = {k: base[k] for k in keys}
+            if _error(base):
+                metrics["llm_improvement_pct"] = round((_error(base) - _error(llm_best)) / _error(base) * 100, 2)
+            if not chosen_llm:
+                warnings.append(
+                    "GPT-2 event features did not improve hold-out accuracy for this series, so the final model uses "
+                    "sales history only."
+                )
+    else:  # pragma: no cover - only for very short series
+        warnings.append("Series too short for a hold-out evaluation; metrics are unavailable.")
+
+    final_options = TrainingOptions(
+        **{**options.__dict__, "seasonality_mode": chosen_mode, "use_llm_features": chosen_llm}
+    )
+    regs = active_regressors(history, chosen_llm)
+    engine = _fit_with_fallback(history, regs, final_options, warnings)
+    profile = regressor_profile(history, regs)
+    metrics["regressors"] = regs
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    return TrainingResult(
+        engine=engine.name,
+        payload=engine.to_payload(),
+        metrics=metrics,
+        params={
+            "seasonality_mode": chosen_mode,
+            "requested_seasonality_mode": options.seasonality_mode,
+            "changepoint_prior_scale": options.changepoint_prior_scale,
+            "interval_width": options.interval_width,
+            "holdout_months": holdout,
+            "requested_engine": options.engine,
+        },
+        regressor_profile=profile,
+        regressors=regs,
+        training_start=history["ds"].min(),
+        training_end=history["ds"].max(),
+        training_months=n,
+        duration_ms=duration_ms,
+        warnings=warnings,
+    )
+
+
+def predict(payload: str, profile: dict, start, horizon: int, interval_width: float = 0.8) -> pd.DataFrame:
+    """Predict *horizon* months starting at *start* with a stored model payload."""
+    if horizon < 1:
+        raise ForecastingError("Horizon must be at least one month.")
+    options = TrainingOptions(interval_width=interval_width)
+    engine = load_engine(payload, options)
+    months = month_range(start, horizon)
+    out = engine.predict(_predict_frame(engine, months, profile))
+    out["yhat"] = out["yhat"].clip(lower=0)
+    out["yhat_lower"] = out["yhat_lower"].clip(lower=0)
+    out["yhat_upper"] = np.maximum(out["yhat_upper"], out["yhat"])
+    out["ds"] = pd.to_datetime(out["ds"])
+    return out.reset_index(drop=True)
