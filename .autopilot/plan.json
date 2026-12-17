@@ -44,7 +44,7 @@
     },
     {
       "id": "T003",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): keep an unfinished last month out of training",
       "area": "forecasting",
       "priority": 1,
@@ -61,7 +61,8 @@
         "backend/app/services/dataset_service.py",
         "backend/app/services/model_service.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-16"
     },
     {
       "id": "T004",
@@ -331,6 +332,71 @@
       "files": [
         "backend/tests/test_database.py",
         "backend/tests/test_llm_preprocessor.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T018",
+      "status": "todo",
+      "title": "fix(forecast): keep an unfinished first month out of training",
+      "area": "forecasting",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Exports such as 'the last two years' start mid-month, and the first month is then treated as complete. Confirmed with daily sales: a file that starts on 28 January instead of 1 January moves the hold-out error from 0.6% to 8.6% and lowers the next January forecast by 20%. With 18 months of history the error moves from 2% to 24%.",
+      "accept": [
+        "A first month whose data starts well after the month begins is left out of training and back-testing",
+        "The upload and training warnings name the month and the reason, as they do for the last month",
+        "Files with one date per month, on any day of the month, are not affected",
+        "Tests cover daily, weekly and monthly data"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/app/services/model_service.py",
+        "backend/app/services/dataset_service.py"
+      ],
+      "dependsOn": [
+        "T003"
+      ]
+    },
+    {
+      "id": "T019",
+      "status": "todo",
+      "title": "fix(forecast): do not show an unfinished month as a drop in sales",
+      "area": "forecasting",
+      "priority": 2,
+      "risk": "medium",
+      "why": "An unfinished last month is left out of training, but the forecast still returns it as ordinary history and as an actual. Confirmed: with sales up to 10 January, the chart history ends 10,440, 12,055, 3,073, and a forecast from January compares 13,443 predicted with 3,073 actual, which reads as a collapse or a bad forecast.",
+      "accept": [
+        "History and actual values mark or omit a month that was left out of training, in the API, the chart and every export",
+        "The default start month is the first month that still needs a forecast",
+        "API, view model and chart tests cover a file that stops mid-month"
+      ],
+      "files": [
+        "backend/app/services/forecast_service.py",
+        "desktop/src/RetailForecast.Core/ViewModels/Workspace.cs",
+        "docs/api.md"
+      ],
+      "dependsOn": [
+        "T003"
+      ]
+    },
+    {
+      "id": "T020",
+      "status": "todo",
+      "title": "fix(desktop): show the warnings that come with a trained model",
+      "area": "forecasting",
+      "priority": 2,
+      "risk": "low",
+      "why": "The service explains when Prophet failed and a simpler model was used, or when a month was left out, but the desktop app reads ModelSummary.Warnings and never displays it. Buyers train and order from a fallback model without being told.",
+      "accept": [
+        "The Train Model page lists the warnings of the model just trained",
+        "Training from the dashboard says in the status message that there are warnings",
+        "View model tests cover a model with and without warnings"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/ViewModels/TrainModelViewModel.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/DashboardViewModel.cs",
+        "desktop/src/RetailForecast.Desktop/Views/TrainModelView.xaml"
       ],
       "dependsOn": []
     }
