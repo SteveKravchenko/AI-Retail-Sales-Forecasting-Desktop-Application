@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..errors import NotFoundError, UnprocessableError
-from ..models import Dataset, MonthlySales, TrainedModel
+from ..models import Dataset, MonthlySales, SalesRecord, TrainedModel
 from ..schemas import ModelSummary, TrainRequest
 from . import forecasting
 from .dataset_service import get_dataset
@@ -36,6 +37,10 @@ def load_history(session: Session, dataset_id: int, scope: str) -> pd.DataFrame:
     return frame
 
 
+def sale_dates(session: Session, dataset_id: int) -> list[date]:
+    return list(session.scalars(select(SalesRecord.sale_date).where(SalesRecord.dataset_id == dataset_id).distinct()))
+
+
 def train_model(
     session: Session,
     request: TrainRequest,
@@ -45,6 +50,12 @@ def train_model(
 ) -> tuple[TrainedModel, list[str]]:
     get_dataset(session, request.dataset_id)
     history = load_history(session, request.dataset_id, request.scope)
+    warnings: list[str] = []
+    # Judged on the whole file: a category that sells rarely says little about when the file was exported.
+    unfinished = forecasting.find_unfinished_month(sale_dates(session, request.dataset_id))
+    if unfinished is not None and history["ds"].max() >= unfinished.month:
+        history = history[history["ds"] <= unfinished.previous_month]
+        warnings.append(str(unfinished))
     use_llm = llm_default if request.use_llm_features is None else request.use_llm_features
     options = forecasting.TrainingOptions(
         use_llm_features=use_llm,
@@ -57,7 +68,7 @@ def train_model(
     try:
         result = forecasting.train(history, options, min_months=min_months)
     except forecasting.ForecastingError as exc:
-        raise UnprocessableError(str(exc)) from exc
+        raise UnprocessableError(" ".join([str(exc), *warnings])) from exc
 
     model = TrainedModel(
         dataset_id=request.dataset_id,
@@ -85,7 +96,7 @@ def train_model(
         result.metrics.get("mape"),
         result.duration_ms,
     )
-    return model, result.warnings
+    return model, warnings + result.warnings
 
 
 def get_model(session: Session, model_id: int) -> TrainedModel:

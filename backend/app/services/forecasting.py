@@ -22,7 +22,9 @@ import json
 import logging
 import math
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from statistics import NormalDist
 
 import numpy as np
@@ -102,6 +104,48 @@ def complete_monthly(history: pd.DataFrame) -> pd.DataFrame:
         if reg in history:
             history[reg] = history[reg].fillna(0.0)
     return history
+
+
+@dataclass(frozen=True)
+class UnfinishedMonth:
+    """The last month of a sales file when its sales stop well before the month ends."""
+
+    month: pd.Timestamp
+    last_sale: pd.Timestamp
+    previous_month: pd.Timestamp  # the last month before it that has sales
+
+    def __str__(self) -> str:
+        month_end = self.month + pd.offsets.MonthEnd()
+        return (
+            f"{self.month:%B %Y} is left out of training because its sales stop on {self.last_sale.day} "
+            f"{self.last_sale:%B}, so the month looks unfinished. If nothing was sold after that day, add a row with "
+            f"0 units dated {month_end.day} {month_end:%B %Y} and upload the file again."
+        )
+
+
+def find_unfinished_month(sale_dates: Iterable[date]) -> UnfinishedMonth | None:
+    """Tell whether the last month still had sales to come when the file was exported.
+
+    Sales recorded every day, week or month leave a different number of days empty at the end of a finished month, so
+    the last month is compared with the six before it. It is unfinished when both are true:
+
+    * the next sale was due before the month ended, with three days of grace for closing days
+    * its sales stop earlier in the month than they usually do, which keeps files with one date per month
+    """
+    days = pd.Series(pd.to_datetime(pd.Series(list(sale_dates), dtype=object)).dt.normalize().unique()).sort_values()
+    months = days.dt.to_period("M")
+    recent = months.unique()[-7:]
+    if len(recent) < 2:
+        return None
+    days = days[months >= recent[0]]
+    last_sale = days.iloc[-1]
+    # The second longest gap, so that a single closure does not count as the normal rhythm.
+    longest_usual_gap = int(days.diff().dropna().dt.days.nlargest(2).iloc[-1])
+    usual_last_day = float(days.groupby(months).max().iloc[:-1].dt.day.median())
+    days_left = last_sale.days_in_month - last_sale.day
+    if days_left <= max(3, longest_usual_gap - 1) or last_sale.day >= usual_last_day:
+        return None
+    return UnfinishedMonth(month_start(last_sale), last_sale, recent[-2].to_timestamp())
 
 
 def compute_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:

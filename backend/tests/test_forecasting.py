@@ -10,6 +10,7 @@ from app.services.forecasting import (
     TrainingOptions,
     complete_monthly,
     compute_metrics,
+    find_unfinished_month,
     predict,
     regressor_profile,
     train,
@@ -45,6 +46,71 @@ def test_complete_monthly_fills_gaps():
     full = complete_monthly(frame)
     assert full["ds"].dt.strftime("%Y-%m").tolist() == ["2024-01", "2024-02", "2024-03"]
     assert full["y"].tolist() == [3.0, 0.0, 5.0]
+
+
+def days(start: str, end: str, freq: str = "D") -> list[pd.Timestamp]:
+    return list(pd.date_range(start, end, freq=freq))
+
+
+@pytest.mark.parametrize(
+    "sale_dates,month,last_sale,previous_month",
+    [
+        (days("2024-01-01", "2025-01-02"), "2025-01-01", "2025-01-02", "2024-12-01"),
+        (days("2024-01-01", "2025-01-20"), "2025-01-01", "2025-01-20", "2024-12-01"),
+        (days("2024-01-01", "2025-01-17", "B"), "2025-01-01", "2025-01-17", "2024-12-01"),
+        # weekly: the Monday after 20 January also belongs to January, so a week is missing
+        (days("2024-01-01", "2025-01-20", "W-MON"), "2025-01-01", "2025-01-20", "2024-12-01"),
+        (days("2024-01-01", "2025-01-06", "W-MON"), "2025-01-01", "2025-01-06", "2024-12-01"),
+        # twice a month, with the second half still to come
+        (days("2024-01-01", "2025-01-01", "SMS"), "2025-01-01", "2025-01-01", "2024-12-01"),
+        # nothing was sold in January and February, so December is the last month that is known to be whole
+        ([*days("2024-01-01", "2024-12-31"), pd.Timestamp("2025-03-02")], "2025-03-01", "2025-03-02", "2024-12-01"),
+        # sold on the first half of every month only
+        ([d for d in days("2024-01-01", "2025-01-06") if d.day <= 15], "2025-01-01", "2025-01-06", "2024-12-01"),
+    ],
+)
+def test_unfinished_last_month_is_found(sale_dates, month, last_sale, previous_month):
+    found = find_unfinished_month(sale_dates)
+    assert found is not None
+    assert (found.month, found.last_sale, found.previous_month) == tuple(
+        pd.Timestamp(value) for value in (month, last_sale, previous_month)
+    )
+
+
+@pytest.mark.parametrize(
+    "sale_dates",
+    [
+        days("2024-01-01", "2024-12-31"),
+        days("2024-01-01", "2024-12-28"),  # the last days of the month without a sale
+        days("2024-01-01", "2024-11-29", "B"),  # closed at the weekend, and November ends on a Saturday
+        days("2022-01-01", "2025-01-01", "MS"),
+        days("2022-02-01", "2022-03-01", "MS"),  # February is shorter than the March that follows it
+        days("2022-01-31", "2025-01-31", "ME"),
+        [d + pd.Timedelta(days=14) for d in days("2022-01-01", "2025-01-01", "MS")],
+        days("2024-01-01", "2024-12-15", "SMS"),
+        [d for d in days("2024-01-01", "2024-12-15") if d.day <= 15],
+        # daily until the summer, one line per month since then
+        [*days("2024-01-01", "2024-06-30"), *days("2024-07-01", "2025-01-01", "MS")],
+        days("2025-01-01", "2025-01-02"),  # a single month has nothing to be compared with
+        [],
+    ],
+)
+def test_finished_last_month_is_kept(sale_dates):
+    assert find_unfinished_month(sale_dates) is None
+
+
+@pytest.mark.parametrize("weekday", ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"])
+def test_weekly_data_is_unfinished_only_while_another_week_fits(weekday):
+    weeks = days("2023-01-01", "2025-12-31", f"W-{weekday}")
+    for count in range(26, len(weeks)):
+        more_to_come = weeks[count].month == weeks[count - 1].month
+        assert (find_unfinished_month(weeks[:count]) is not None) == more_to_come, weeks[count - 1]
+
+
+def test_unfinished_month_explains_itself():
+    text = str(find_unfinished_month(days("2023-01-01", "2024-02-02")))
+    assert "February 2024 is left out of training because its sales stop on 2 February" in text
+    assert "0 units dated 29 February 2024" in text
 
 
 def test_regressor_profile_uses_calendar_months_and_zero_disruption():

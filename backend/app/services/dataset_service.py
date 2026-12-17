@@ -16,6 +16,7 @@ from ..errors import NotFoundError, UnprocessableError
 from ..models import ALL_SCOPE, Dataset, MonthlySales, SalesRecord
 from ..schemas import DatasetDetail, DatasetSummary, MonthlyPoint, MonthlySeries
 from .csv_ingest import CsvValidationError, parse_sales_csv
+from .forecasting import find_unfinished_month
 from .llm_preprocessor import LlmPreprocessor
 
 log = logging.getLogger(__name__)
@@ -133,6 +134,9 @@ def ingest_csv(
     summary["delimiter"] = parsed.delimiter
     summary["encoding"] = parsed.encoding
     monthly = aggregate_monthly(frame)
+    warnings = list(parsed.warnings)
+    if unfinished := find_unfinished_month(frame["date"].unique()):
+        warnings.append(str(unfinished))
 
     safe_name = PurePath(filename or "upload.csv").name[:255]
     dataset = Dataset(
@@ -148,7 +152,7 @@ def ingest_csv(
         total_units=float(frame["units"].sum()),
         column_mapping=parsed.column_mapping,
         preprocessing=summary,
-        warnings=parsed.warnings,
+        warnings=warnings,
     )
     session.add(dataset)
     session.flush()

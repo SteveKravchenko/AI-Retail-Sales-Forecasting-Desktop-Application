@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -187,6 +188,83 @@ def test_train_options_and_errors(client, dataset):
     response = client.post("/api/v1/models/train", json={"dataset_id": short["id"]})
     assert response.status_code == 422
     assert "At least 6 months" in response.json()["detail"]
+
+
+def sales_csv(dates, category: str | None = None) -> str:
+    """Rows with steadily growing sales, higher in summer."""
+    return "".join(
+        f"{d:%Y-%m-%d},{100 + i // 10 + (20 if d.month in (6, 7, 8) else 0)},{category or 'Garden'}\n"
+        for i, d in enumerate(dates)
+    )
+
+
+HEADER = "Date,Units,Category\n"
+
+
+@pytest.mark.parametrize(
+    "freq,end,left_out",
+    [
+        ("D", "2025-01-02", "January 2025 is left out of training because its sales stop on 2 January"),
+        ("W-MON", "2025-01-13", "January 2025 is left out of training because its sales stop on 13 January"),
+        ("D", "2024-12-31", None),
+        ("W-MON", "2024-12-30", None),
+        ("MS", "2024-12-01", None),
+    ],
+)
+def test_unfinished_last_month_is_left_out_of_training(client, freq, end, left_out):
+    complete = sales_csv(pd.date_range("2022-01-01", "2024-12-31", freq=freq))
+    data = sales_csv(pd.date_range("2022-01-01", end, freq=freq))
+    expected = client.post(
+        "/api/v1/models/train",
+        json={"dataset_id": upload(client, (HEADER + complete).encode()).json()["id"], "engine": "seasonal_trend"},
+    ).json()
+
+    uploaded = upload(client, (HEADER + data).encode()).json()
+    model = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"], "engine": "seasonal_trend"}).json()
+
+    assert model["training_end"] == "2024-12-01" and model["training_months"] == 36
+    assert model["metrics"] == expected["metrics"]
+    for warnings in (uploaded["warnings"], model["warnings"]):
+        about_it = [w for w in warnings if "left out of training" in w]
+        assert len(about_it) == (1 if left_out else 0)
+        assert all(left_out in w for w in about_it)
+    # the sales themselves are still stored and shown
+    assert uploaded["date_max"] == pd.date_range("2022-01-01", end, freq=freq)[-1].strftime("%Y-%m-%d")
+
+
+def test_a_row_without_sales_marks_the_last_month_as_finished(client):
+    rows = sales_csv(pd.date_range("2023-01-01", "2025-01-10"))
+    uploaded = upload(client, f"{HEADER}{rows}2025-01-31,0,Garden\n".encode()).json()
+    model = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"]}).json()
+    assert uploaded["warnings"] == [] and model["training_end"] == "2025-01-01"
+
+
+def test_unfinished_month_is_judged_for_the_whole_file_not_per_category(client):
+    rows = sales_csv(pd.date_range("2023-01-01", "2024-12-31"), "Garden")
+    rows += sales_csv(pd.date_range("2023-01-01", "2024-12-09"), "Toys")  # sold out early in a month that is whole
+    uploaded = upload(client, (HEADER + rows).encode()).json()
+    model = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"], "scope": "Toys"}).json()
+    assert model["training_end"] == "2024-12-01"
+    assert not any("left out of training" in w for w in uploaded["warnings"] + model["warnings"])
+
+    rows += sales_csv(pd.date_range("2025-01-01", "2025-01-05"), "Garden")
+    uploaded = upload(client, (HEADER + rows).encode()).json()
+    toys, garden = (
+        client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"], "scope": scope}).json()
+        for scope in ("Toys", "Garden")
+    )
+    assert toys["training_end"] == garden["training_end"] == "2024-12-01"
+    assert not any("left out of training" in w for w in toys["warnings"])  # nothing of Toys was left out
+    assert any("January 2025 is left out of training" in w for w in garden["warnings"])
+
+
+def test_too_little_history_mentions_the_month_left_out(client):
+    uploaded = upload(client, (HEADER + sales_csv(pd.date_range("2024-01-01", "2024-06-04"))).encode()).json()
+    assert uploaded["month_count"] == 6
+    response = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"]})
+    assert response.status_code == 422
+    assert "At least 6 months" in response.json()["detail"]
+    assert "June 2024 is left out of training" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("horizon", [3, 6, 12])
