@@ -78,8 +78,10 @@ say which order was used. Dates written as `2024-03-31` are never ambiguous.
 
 Rows that cannot be read, such as a missing or invalid date or a non-numeric quantity, are skipped and counted in the
 upload's warnings. A comma inside text that is not in quotes is handled when its place is clear, for example in a note at
-the end of the row. Otherwise the row is skipped and the warning names its line. At least **6 months** of history are needed to train a model, and 2 years or more give better
-seasonality. Files can be up to 50 MB.
+the end of the row. Otherwise the row is skipped and the warning names its line. A few rows dated a year or more away
+from the rest of the file, such as `1924` typed for `2024`, are skipped too, and the warning names their dates and lines;
+a longer stretch of real history on the far side of a gap is kept. At least **6 months** of history are needed to train
+a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its

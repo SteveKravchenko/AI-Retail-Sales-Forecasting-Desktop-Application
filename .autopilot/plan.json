@@ -86,7 +86,7 @@
     },
     {
       "id": "T005",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): set aside rows whose year is clearly a typing mistake",
       "area": "import",
       "priority": 1,
@@ -101,7 +101,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-17"
     },
     {
       "id": "T006",
