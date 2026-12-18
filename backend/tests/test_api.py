@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pandas as pd
@@ -17,6 +18,7 @@ from app.services.llm_preprocessor import LlmPreprocessor
 from .conftest import MYSQL_URL, HashingEncoder, monthly_csv
 
 BACKENDS = ["sqlite"] + (["mysql"] if MYSQL_URL else [])
+LOCAL = "http://127.0.0.1:8000"  # the address the desktop app uses
 
 
 def _reset_mysql(url: str) -> None:
@@ -37,7 +39,7 @@ def client(request, tmp_path):
         url = f"sqlite:///{tmp_path / 'test.db'}"
     settings = Settings(database_url=url, data_dir=tmp_path / "data", llm_enabled=True, max_upload_mb=10)
     app = create_app(settings, preprocessor=LlmPreprocessor(HashingEncoder(), enabled=True))
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url=LOCAL) as test_client:
         test_client.backend = request.param  # type: ignore[attr-defined]
         yield test_client
 
@@ -124,9 +126,103 @@ def test_upload_validation_errors(client, data, filename, form, status, fragment
 
 def test_upload_size_limit(tmp_path):
     settings = Settings(database_url=f"sqlite:///{tmp_path / 'x.db'}", data_dir=tmp_path, max_upload_mb=0)
-    with TestClient(create_app(settings, preprocessor=LlmPreprocessor(None, enabled=False))) as small:
+    with TestClient(create_app(settings, preprocessor=LlmPreprocessor(None, enabled=False)), base_url=LOCAL) as small:
         response = upload(small, b"Date,Units\n2024-01-01,1\n")
         assert response.status_code == 413
+
+
+# ------------------------------------------------------------- requests from other websites
+
+SMALL_CSV = b"Date,Units\n2024-01-01,5\n2024-02-01,6\n"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},  # the desktop app sends no Origin
+        {"host": "localhost:8000"},
+        {"host": "[::1]:8000"},
+        {"origin": "http://127.0.0.1:8000"},  # "Try it out" on the service's own /docs page
+        {"host": "localhost:8000", "origin": "http://localhost:8000"},
+    ],
+)
+def test_local_requests_are_accepted(client, headers):
+    response = client.post("/api/v1/datasets", files={"file": ("a.csv", SMALL_CSV, "text/csv")}, headers=headers)
+    assert response.status_code == 201, response.text
+
+
+def test_docs_page_still_works(client):
+    assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "headers,fragment",
+    [
+        ({"origin": "https://evil.example"}, "web pages at https://evil.example"),
+        ({"origin": "null"}, "web pages at null"),
+        ({"origin": "http://127.0.0.1.evil.example"}, "web pages at"),
+        ({"host": "evil.example:8000"}, "'evil.example:8000' is not an address of this service"),  # DNS rebinding
+        ({"host": "127.0.0.1@evil.example"}, "not an address of this service"),
+        ({"host": ""}, "no Host header"),
+    ],
+)
+def test_requests_from_other_websites_are_refused(client, headers, fragment):
+    response = client.post("/api/v1/datasets", files={"file": ("a.csv", SMALL_CSV, "text/csv")}, headers=headers)
+    assert response.status_code == 403
+    assert fragment in response.json()["detail"]
+    assert "RSF_ALLOWED_HOSTS" in response.json()["detail"] or "no Host header" in response.json()["detail"]
+    assert client.get("/api/v1/datasets").json() == []
+    assert client.get("/health", headers=headers).status_code == 403
+
+
+def test_request_without_a_host_header_is_refused(client):
+    app = client.app
+    sent: list[dict] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.0",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8000),
+    }
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 403
+
+
+def test_extra_hosts_can_be_allowed(tmp_path):
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'x.db'}",
+        data_dir=tmp_path,
+        allowed_hosts="Forecast-Server, 10.0.0.5",
+        llm_enabled=False,
+    )
+    with TestClient(create_app(settings), base_url="http://forecast-server:8000") as remote:
+        assert remote.get("/health").status_code == 200
+        assert remote.get("/health", headers={"origin": "http://forecast-server:8000"}).status_code == 200
+        assert remote.get("/health", headers={"host": "10.0.0.5:8000"}).status_code == 200
+        assert remote.get("/health", headers={"host": "other-server:8000"}).status_code == 403
+
+
+def test_the_address_the_service_listens_on_is_allowed(tmp_path):
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'x.db'}", data_dir=tmp_path, host="192.168.1.20")
+    with TestClient(create_app(settings, preprocessor=LlmPreprocessor(None, enabled=False))) as lan:
+        assert lan.get("/health", headers={"host": "192.168.1.20:8000"}).status_code == 200
+        assert lan.get("/health").status_code == 403  # "testserver"
 
 
 def test_dataset_queries(client, dataset):
@@ -407,7 +503,7 @@ def test_database_unavailable_returns_503(tmp_path):
         data_dir=tmp_path,
         llm_enabled=False,
     )
-    with TestClient(create_app(settings)) as offline:
+    with TestClient(create_app(settings), base_url=LOCAL) as offline:
         health = offline.get("/health").json()
         assert health["status"] == "degraded"
         assert health["database"]["connected"] is False

@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "INFO"
     data_dir: Path = Path("data")
+    allowed_hosts: str = Field(
+        default="",
+        description=(
+            "Comma-separated host names or addresses the service may be reached by, besides 127.0.0.1, localhost, "
+            "::1 and the address it listens on. Requests for other hosts, or from web pages on other hosts, are refused."
+        ),
+    )
 
     # --- Database ---------------------------------------------------------
     database_url: str = DEFAULT_MYSQL_URL
@@ -60,6 +67,13 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def trusted_hosts(self) -> frozenset[str]:
+        """Host names the service answers to: loopback, the address it listens on and ``allowed_hosts``."""
+        names = {"127.0.0.1", "localhost", "::1", self.host, *self.allowed_hosts.split(",")}
+        names = {name.strip().strip("[]").rstrip(".").lower() for name in names}
+        return frozenset(names - {"", "0.0.0.0", "::"})  # listening on every address names none of them
 
     def resolved_data_dir(self) -> Path:
         path = self.data_dir.expanduser().resolve()

@@ -7,6 +7,8 @@ the API is complete enough to script uploads and forecasts. While the service ru
 - Field names are `snake_case`. Dates are ISO `YYYY-MM-DD`, and months are the first day of the month.
 - Errors return an HTTP status and `{"detail": "message"}`. For invalid request bodies (422), `detail` is FastAPI's
   list of validation errors.
+- Requests addressed to an unknown host name, or sent by a web page on another site (an `Origin` header that is not
+  one of the service's own addresses), get `403`. See `RSF_ALLOWED_HOSTS` in the [installation guide](installation.md).
 
 | Method | Path | Purpose |
 |---|---|---|
