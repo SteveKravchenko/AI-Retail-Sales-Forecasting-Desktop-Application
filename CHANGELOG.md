@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- The forecasting service refuses requests from other websites. A web page open in the buyer's browser could upload,
+  change or delete their data through it, and a site pointed at their computer could read it. Requests addressed to an
+  unknown host name or sent from a page on another site now get `403`. Extra names for a shared server are set with
+  `RSF_ALLOWED_HOSTS`.
+
 ### Fixed
 
 - Monthly files with day-first dates such as `01/02/2024` for 1 February no longer lose most of their months. When the

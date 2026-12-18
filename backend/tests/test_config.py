@@ -62,3 +62,9 @@ def test_url_encoded_password_reaches_the_driver() -> None:
     assert url.password == "p@ss:word"
     assert url.host == "db.local"
     assert url.port == 3307
+
+
+def test_allowed_hosts_are_read_from_the_environment(clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RSF_ALLOWED_HOSTS", " Forecast-Server , [fd00::5],")
+    monkeypatch.setenv("RSF_HOST", "0.0.0.0")
+    assert Settings().trusted_hosts == {"127.0.0.1", "localhost", "::1", "forecast-server", "fd00::5"}

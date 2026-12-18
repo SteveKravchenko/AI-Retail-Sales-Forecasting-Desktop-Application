@@ -106,7 +106,7 @@
     },
     {
       "id": "T006",
-      "status": "todo",
+      "status": "done",
       "title": "fix(api): refuse requests that come from other websites",
       "area": "security",
       "priority": 1,
@@ -124,7 +124,8 @@
         "backend/tests/test_api.py",
         "docs/installation.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-17"
     },
     {
       "id": "T007",

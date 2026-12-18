@@ -9,9 +9,12 @@ import logging
 import logging.handlers
 import threading
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import APP_NAME, __version__
 from .api.routes import health, router
@@ -50,6 +53,53 @@ def configure_logging(settings: Settings) -> None:
     # plotly are not installed (they are left out of the bundled Windows service).
     logging.getLogger("prophet.plot").setLevel(logging.CRITICAL)
     root._rsf_configured = True  # type: ignore[attr-defined]
+
+
+def _host_name(netloc: str) -> str | None:
+    try:
+        name = urlsplit(f"//{netloc}").hostname
+    except ValueError:  # e.g. an unclosed IPv6 bracket
+        return None
+    return name.rstrip(".") if name else None
+
+
+class LocalRequestsOnly:
+    """Refuse requests that a web page on another site could have made.
+
+    The service runs on the buyer's computer with no sign-in, so any page their browser opens could otherwise send it
+    requests. A foreign ``Origin`` header is a page on another site; a foreign ``Host`` header is a site whose name was
+    pointed at this computer (DNS rebinding) to read the answers. The desktop app sends neither.
+    """
+
+    def __init__(self, app: ASGIApp, trusted_hosts: frozenset[str]) -> None:
+        self.app = app
+        self.trusted_hosts = trusted_hosts
+
+    def refusal(self, host: str | None, origin: str | None) -> str | None:
+        if not host:
+            return "Request refused: the request has no Host header."
+        if _host_name(host) not in self.trusted_hosts:
+            return (
+                f"Request refused: '{host[:100]}' is not an address of this service. To reach the service by that "
+                "name, add it to RSF_ALLOWED_HOSTS."
+            )
+        if origin is not None:
+            parts = urlsplit(origin)
+            if parts.scheme not in ("http", "https") or _host_name(parts.netloc) not in self.trusted_hosts:
+                return (
+                    f"Request refused: the service does not accept requests from web pages at {origin[:100]}. If you "
+                    "trust that site, add its host name to RSF_ALLOWED_HOSTS."
+                )
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            headers = Headers(scope=scope)
+            if problem := self.refusal(headers.get("host"), headers.get("origin")):
+                log.warning("%s %s", problem, scope.get("path", ""))
+                await JSONResponse(status_code=403, content={"detail": problem})(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 def create_app(settings: Settings | None = None, preprocessor: LlmPreprocessor | None = None) -> FastAPI:
@@ -94,6 +144,7 @@ def create_app(settings: Settings | None = None, preprocessor: LlmPreprocessor |
 
     app.include_router(router, prefix="/api/v1")
     app.add_api_route("/health", health, methods=["GET"], include_in_schema=False)
+    app.add_middleware(LocalRequestsOnly, trusted_hosts=settings.trusted_hosts)
     return app
 
 

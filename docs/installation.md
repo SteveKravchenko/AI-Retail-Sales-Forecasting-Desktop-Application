@@ -70,6 +70,7 @@ Every service setting can be put in `backend\.env` or set as an environment vari
 | `RSF_DATABASE_URL` | `mysql+pymysql://rsf:rsf_password@127.0.0.1:3306/retail_forecast?charset=utf8mb4` | SQLAlchemy connection URL |
 | `RSF_DATABASE_AUTO_CREATE` | `true` | Create the database if it does not exist (needs the privilege) |
 | `RSF_HOST` / `RSF_PORT` | `127.0.0.1` / `8000` | Address the service listens on (the desktop app passes its own) |
+| `RSF_ALLOWED_HOSTS` | *(empty)* | Extra host names or addresses the service may be reached by, separated by commas |
 | `RSF_DATA_DIR` | `data` | Logs folder of the service (the desktop app uses `%LOCALAPPDATA%\RetailSalesForecasting\backend`) |
 | `RSF_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `RSF_MAX_UPLOAD_MB` | `50` | Largest CSV accepted |
@@ -79,6 +80,12 @@ Every service setting can be put in `backend\.env` or set as an environment vari
 | `RSF_LLM_WARMUP` | `false` | Load GPT-2 in the background at start-up (the desktop app turns this on) |
 | `RSF_MIN_TRAINING_MONTHS` | `6` | Shortest history a model can be trained on |
 | `RSF_INTERVAL_WIDTH` | `0.8` | Default prediction interval |
+
+The service has no sign-in, so it refuses requests that a web page could have sent: those addressed to a host name it
+does not know, and those sent by a page on another site. It answers to `127.0.0.1`, `localhost`, `::1` and the address it
+listens on. To run it on a server that other computers reach as, say, `http://forecast-server:8000/`, set
+`RSF_HOST=0.0.0.0` and `RSF_ALLOWED_HOSTS=forecast-server` (add the server's IP address too if it is used). Other names
+get `403` with a message that names the setting.
 
 The desktop app keeps its own settings in `%APPDATA%\RetailSalesForecasting\settings.json`.
 

@@ -21,6 +21,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", default=None, help="Directory for logs and caches")
     args = parser.parse_args(argv)
 
+    if args.host:
+        os.environ["RSF_HOST"] = args.host  # the service also answers to the address it listens on
     if args.database_url:
         os.environ["RSF_DATABASE_URL"] = args.database_url
     if args.data_dir:
