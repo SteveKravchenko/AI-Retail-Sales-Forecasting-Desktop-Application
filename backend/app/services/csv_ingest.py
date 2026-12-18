@@ -385,31 +385,70 @@ def _dedupe_headers(headers: list[str]) -> list[str]:
 # --------------------------------------------------------------------- value parsing
 
 _CURRENCY_RE = re.compile(r"[\s$€£¥₹₽]|usd|eur|gbp", re.IGNORECASE)
+_MISSING = {"na", "n/a", "nan", "null", "none", "-", "--"}
+_EITHER = "either"  # 1.250 or 1,250: a decimal mark or a thousands separator
+_INVALID = "invalid"  # 31.01.2024: a repeated mark that does not group thousands
 
 
-def _parse_number(raw: str) -> float:
+def _clean_number(raw: object) -> tuple[str, bool] | None:
+    """The digits and separators of a number, and whether it is negative; ``None`` for an empty value."""
     if raw is None:
-        return np.nan
+        return None
     value = str(raw).strip()
-    if not value or value.lower() in {"na", "n/a", "nan", "null", "none", "-", "--"}:
-        return np.nan
+    if not value or value.lower() in _MISSING:
+        return None
     negative = value.startswith("(") and value.endswith(")")
-    value = value.strip("()")
-    value = _CURRENCY_RE.sub("", value)
+    value = _CURRENCY_RE.sub("", value.strip("()"))
     if value.endswith("-"):
         negative, value = True, value[:-1]
-    if "," in value and "." in value:
-        if value.rfind(",") > value.rfind("."):  # European 1.234,56
-            value = value.replace(".", "").replace(",", ".")
-        else:  # 1,234.56
-            value = value.replace(",", "")
-    elif "," in value:
-        parts = value.split(",")
-        # 1,234 / 12,345,678 are thousands separators; 12,5 is a decimal comma
-        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].lstrip("-").isdigit()):
-            value = value.replace(",", "")
-        else:
-            value = value.replace(",", ".")
+    return value, negative
+
+
+def _groups_thousands(head: str, groups: list[str]) -> bool:
+    """True for 1.234.567 and the Indian 12,34,567: three digits last, groups of two or three before."""
+    *middle, last = groups
+    return (
+        head.isdigit()
+        and len(head) <= 3
+        and len(last) == 3
+        and last.isdigit()
+        and all(len(g) in (2, 3) and g.isdigit() for g in middle)
+    )
+
+
+def _decimal_mark(value: str) -> str | None:
+    """The decimal mark a cleaned number shows by itself.
+
+    ``"."`` or ``","`` when the value settles it, ``_EITHER`` for 1.250 or 1,250, ``_INVALID`` for a repeated mark that
+    cannot group thousands, and ``None`` when the value has no separator.
+    """
+    if "," in value and "." in value:  # 1.234,56 or 1,234.56: the last mark is the decimal one
+        return "," if value.rfind(",") > value.rfind(".") else "."
+    mark = "," if "," in value else "." if "." in value else None
+    if mark is None:
+        return None
+    other = "." if mark == "," else ","
+    head, *groups = value.lstrip("+-").split(mark)
+    if len(groups) > 1:  # 1.234.567: a mark that repeats can only separate thousands
+        return other if _groups_thousands(head, groups) else _INVALID
+    if len(groups[0]) == 3 and head.isdigit() and len(head) <= 3 and not head.startswith("0") and groups[0].isdigit():
+        return _EITHER
+    return mark  # 12.5, 0.750 and 1234.567 cannot be thousands
+
+
+def _parse_number(raw: str, decimal: str = ".") -> float:
+    """Read one number. *decimal* is the column's decimal mark, used only when the value could be read either way."""
+    cleaned = _clean_number(raw)
+    if cleaned is None:
+        return np.nan
+    value, negative = cleaned
+    mark = _decimal_mark(value)
+    if mark == _INVALID:
+        return np.nan
+    if mark == _EITHER:
+        mark = decimal
+    if mark is not None:
+        value = value.replace("." if mark == "," else ",", "").replace(mark, ".")
     try:
         number = float(value)
     except ValueError:
@@ -417,10 +456,63 @@ def _parse_number(raw: str) -> float:
     return -abs(number) if negative else number
 
 
-def parse_numbers(series: pd.Series) -> pd.Series:
+def parse_numbers(series: pd.Series, decimal: str = ".") -> pd.Series:
     uniques = series.dropna().unique()
-    lookup = {u: _parse_number(u) for u in uniques}
+    lookup = {u: _parse_number(u, decimal) for u in uniques}
     return series.map(lookup).astype(float)
+
+
+# Formats whose usual writers put a decimal point (US month-first) or a decimal comma (German day.month.year).
+_DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%Y %H:%M", "%m/%d/%y", "%b %d, %Y", "%B %d, %Y"}
+_DECIMAL_COMMA_DATES = {"%d.%m.%Y"}
+
+
+def _marks_shown(series: pd.Series) -> tuple[set[str], str | None]:
+    """The decimal marks a column's values settle by themselves, and its first value that could be read either way."""
+    shown: set[str] = set()
+    either = None
+    for raw in series.dropna().unique():
+        cleaned = _clean_number(raw)
+        mark = _decimal_mark(cleaned[0]) if cleaned else None
+        if mark in (".", ","):
+            shown.add(mark)
+        elif mark == _EITHER and either is None:
+            either = str(raw).strip()
+    return shown, either
+
+
+def decimal_marks(
+    columns: dict[str, pd.Series], delimiter: str, date_format: str | None
+) -> tuple[dict[str, str], list[str]]:
+    """Choose the decimal mark of each number column, so 1.250 means the same throughout the column.
+
+    The column's own values decide first, then the file's other number columns, then the delimiter (``;`` is used
+    where the comma is the decimal mark) and the date style. When nothing settles it the decimal point is used and a
+    warning explains the reading, but only if the column holds a value such as 1.250 that the choice changes.
+    """
+    shown = {name: _marks_shown(series) for name, series in columns.items()}
+    hints = set()
+    if delimiter in (",", ";"):
+        hints.add("." if delimiter == "," else ",")
+    if date_format in _DECIMAL_POINT_DATES:
+        hints.add(".")
+    elif date_format in _DECIMAL_COMMA_DATES:
+        hints.add(",")
+    chosen: dict[str, str] = {}
+    warnings: list[str] = []
+    for name, series in columns.items():
+        own, example = shown[name]
+        others = set().union(*(marks for other, (marks, _) in shown.items() if other != name))
+        evidence = next((marks for marks in (own, others, hints) if len(marks) == 1), None)
+        chosen[name] = next(iter(evidence)) if evidence else "."
+        if evidence is None and example is not None:
+            warnings.append(
+                f"Numbers such as {example} in the '{series.name}' column could mean "
+                f"{_parse_number(example, ','):g} or {_parse_number(example, '.'):g}. They were read with a decimal "
+                f"point, so {example} is {_parse_number(example, '.'):g}. If that is wrong, save the numbers without "
+                "thousands separators and upload the file again."
+            )
+    return chosen, warnings
 
 
 def _other_day_order(fmt: str | None) -> str | None:
@@ -669,9 +761,12 @@ def parse_sales_csv(
     dates, date_format = parse_dates(raw[mapping["date"]])
     if day_order := day_order_warning(raw[mapping["date"]], date_format):
         warnings.append(day_order)
-    units = parse_numbers(raw[mapping["units"]])
+    number_columns = {fld: raw[mapping[fld]] for fld in ("units", "revenue") if fld in mapping}
+    marks, number_warnings = decimal_marks(number_columns, table.delimiter, date_format)
+    warnings.extend(number_warnings)
+    units = parse_numbers(raw[mapping["units"]], marks["units"])
     clean = pd.DataFrame({"date": dates.dt.normalize(), "units": units})
-    clean["revenue"] = parse_numbers(raw[mapping["revenue"]]) if "revenue" in mapping else np.nan
+    clean["revenue"] = parse_numbers(raw[mapping["revenue"]], marks["revenue"]) if "revenue" in mapping else np.nan
     for fld, target in (("product", "product"), ("category", "category"), ("notes", "note")):
         if fld in mapping:
             values = raw[mapping[fld]].astype(str).str.strip().str.slice(0, 500 if fld == "notes" else 255)

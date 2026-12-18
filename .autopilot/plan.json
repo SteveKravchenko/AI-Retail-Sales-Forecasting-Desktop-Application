@@ -66,7 +66,7 @@
     },
     {
       "id": "T004",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read 1.250 as 1250 in files with European numbers",
       "area": "import",
       "priority": 1,
@@ -81,7 +81,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-17"
     },
     {
       "id": "T005",

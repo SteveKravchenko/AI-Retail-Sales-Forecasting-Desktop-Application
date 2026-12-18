@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
 - An unfinished last month no longer distorts the forecast. When a file is exported mid-month, that month is left out of
   training and back-testing, and the upload and training warnings name it. On the sample data cut off at 12 December, the
   hold-out error falls from 26% to 3.5%.
+- Files with European numbers no longer shrink thousands to decimals: `1.250` in a German file is 1250 units, not 1.25.
+  Each number column is read one way throughout, decided by its other values, the delimiter and the date style. When
+  nothing settles it, the upload says how the numbers were read. `0,750` is now 0.75 instead of 750, and `1.234.567`
+  is read instead of skipped.
 
 ## [1.0.0] - 2026-12-16
 
