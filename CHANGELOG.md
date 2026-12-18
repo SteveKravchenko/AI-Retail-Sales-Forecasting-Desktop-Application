@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   Each number column is read one way throughout, decided by its other values, the delimiter and the date style. When
   nothing settles it, the upload says how the numbers were read. `0,750` is now 0.75 instead of 750, and `1.234.567`
   is read instead of skipped.
+- A row with a mistyped year, such as 1924 for 2024, no longer stretches the history over a century of zero sales. Up to
+  three months of rows set apart from the rest of the file by a year or more without sales are skipped, and the upload
+  names their dates and lines. Longer stretches of real history on either side of a gap are kept.
 
 ## [1.0.0] - 2026-12-16
 

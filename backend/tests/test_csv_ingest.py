@@ -278,6 +278,52 @@ def test_negative_units_and_future_rows_warned():
     assert any("future" in w for w in parsed.warnings)
 
 
+def _daily_csv(days, typos: dict[int, str]) -> bytes:
+    rows = [f"{d:%Y-%m-%d},{100 + i % 7}" for i, d in enumerate(days)]
+    for position, date in typos.items():
+        rows[position] = f"{date},{100 + position % 7}"
+    return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
+
+
+DAYS = pd.date_range("2022-01-01", "2024-12-31", freq="D")
+
+
+def test_a_mistyped_year_is_skipped_and_named():
+    parsed = parse_sales_csv(_daily_csv(DAYS, {400: "1924-02-05"}))
+    assert parsed.frame["date"].min() == pd.Timestamp("2022-01-01")
+    assert len(parsed.frame) == len(DAYS) - 1
+    assert parsed.rejected_rows == 1
+    assert [w for w in parsed.warnings if w.startswith("1 row(s) skipped") and "1924-02-05 (line 402)" in w]
+
+
+def test_several_mistyped_years_are_skipped():
+    daily = parse_sales_csv(_daily_csv(DAYS, {10: "1924-01-11", 11: "1924-01-12", 12: "1924-01-13", 900: "2002-06-19"}))
+    assert daily.frame["date"].min() == pd.Timestamp("2022-01-01")
+    assert daily.rejected_rows == 4
+    assert [w for w in daily.warnings if w.startswith("4 row(s) skipped") and "2002-06-19 (line 902)" in w]
+
+    months = pd.date_range("2022-01-01", periods=36, freq="MS").strftime("%Y-%m-%d").tolist()
+    months[5], months[20] = "1922-06-01", "2012-09-01"
+    monthly = parse_sales_csv(_sales_csv(months))
+    assert monthly.frame["date"].min() == pd.Timestamp("2022-01-01")
+    assert monthly.frame["date"].max() == pd.Timestamp("2024-12-01")
+    assert monthly.rejected_rows == 2
+
+
+@pytest.mark.parametrize(
+    "months",
+    [
+        pd.date_range("2005-01-01", "2024-12-01", freq="MS"),  # twenty years without a break
+        pd.date_range("2005-01-01", "2009-12-01", freq="MS").append(pd.date_range("2012-01-01", periods=60, freq="MS")),
+        pd.date_range("2005-01-01", "2024-12-01", freq="3MS"),  # quarterly
+    ],
+)
+def test_long_genuine_histories_are_kept(months):
+    parsed = parse_sales_csv(_sales_csv(months.strftime("%Y-%m-%d")))
+    assert list(parsed.frame["date"]) == list(months)
+    assert not [w for w in parsed.warnings if "far from" in w]
+
+
 def test_duplicate_and_blank_headers_are_made_unique():
     frame = read_csv_bytes(b"Date,Units,Units,\n2024-01-01,1,2,x\n").frame
     assert len(set(frame.columns)) == 4

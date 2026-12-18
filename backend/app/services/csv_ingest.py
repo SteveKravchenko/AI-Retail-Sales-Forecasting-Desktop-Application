@@ -263,6 +263,7 @@ class CsvTable:
     delimiter: str
     encoding: str
     dropped_lines: list[int] = field(default_factory=list)  # rows with too many values to place safely
+    lines: list[int] = field(default_factory=list)  # the line in the file of each row of the frame
 
 
 def read_csv_bytes(data: bytes) -> CsvTable:
@@ -293,7 +294,7 @@ def read_csv_bytes(data: bytes) -> CsvTable:
             )
         rows.sort(key=lambda row: row[0])
         frame = pd.DataFrame([cells for _, cells in rows], columns=columns, dtype=str)
-    return CsvTable(frame, delimiter, encoding, dropped)
+    return CsvTable(frame, delimiter, encoding, dropped, [line for line, _ in rows])
 
 
 NumberedRow = tuple[int, list[str]]  # line number in the file, cells
@@ -593,6 +594,34 @@ def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
     return parsed, "mixed"
 
 
+ISOLATION_GAP_MONTHS = 12  # a year or more without sales separates a stray row from the history
+ISOLATED_MAX_MONTHS = 3
+ISOLATED_MAX_SHARE = 0.1
+
+
+def far_from_the_rest(dates: pd.Series) -> pd.Series:
+    """Mark rows dated apart from the file's history, such as 1924 typed for 2024.
+
+    The dates are split into blocks wherever a year or more passes without a sale. The block with the most rows is
+    the history. Another block is set aside when it covers at most three months and has at most a tenth of the
+    history's rows, so a real history with a gap keeps both sides, while a stray row cannot stretch the series by
+    decades of zero sales.
+    """
+    months = dates.dt.year * 12 + dates.dt.month
+    distinct = np.sort(months.unique())
+    blocks = pd.Series(np.concatenate([[0], np.cumsum(np.diff(distinct) > ISOLATION_GAP_MONTHS)]), index=distinct)
+    block = months.map(blocks)
+    rows = block.value_counts()
+    main = rows.idxmax()
+    span = blocks.value_counts()
+    isolated = [
+        b
+        for b in rows.index
+        if b != main and span[b] <= ISOLATED_MAX_MONTHS and rows[b] <= ISOLATED_MAX_SHARE * rows[main]
+    ]
+    return block.isin(isolated)
+
+
 def date_parse_rate(series: pd.Series) -> float:
     sample = series.astype(str).str.strip()
     sample = sample[sample != ""].drop_duplicates().head(300)
@@ -796,6 +825,19 @@ def parse_sales_csv(
         clean = clean.loc[~too_far]
     if clean.empty:  # pragma: no cover - defensive
         raise CsvValidationError("No valid rows remain after validation.")
+
+    stray = far_from_the_rest(clean["date"])
+    if stray.any():
+        kept = clean.loc[~stray, "date"]
+        written = raw[mapping["date"]].astype(str).str.strip()
+        named = [f"{written[i]} (line {table.lines[i]})" for i in clean.index[stray][:5]]
+        more = f" and {int(stray.sum()) - len(named)} more" if stray.sum() > len(named) else ""
+        warnings.append(
+            f"{int(stray.sum())} row(s) skipped because their dates are far from the rest of the file, which runs from "
+            f"{kept.min():%B %Y} to {kept.max():%B %Y}: {', '.join(named)}{more}. If a year was mistyped, correct it "
+            "and upload the file again."
+        )
+        clean = clean.loc[~stray]
 
     clean = clean.sort_values("date", kind="stable").reset_index(drop=True)
     return ParsedSales(
