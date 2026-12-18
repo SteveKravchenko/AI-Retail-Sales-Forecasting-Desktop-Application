@@ -67,6 +67,11 @@ The parser accepts:
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
+A number such as `1.250` or `1,250` could be 1250 or 1.25, so each number column is read one way throughout. Its other
+values decide first (`12,5` or `1.234,50` show a decimal comma), then the file's other number column, then the
+delimiter (`;` files use a decimal comma, `,` files a decimal point) and the date style (`31.03.2024` or `03/31/2024`).
+When none of these settles it, the numbers are read with a decimal point and the upload's warnings say so.
+
 When every date fits both day/month/year and month/day/year, a file with one row per month dated on the first is read as
 monthly data, and other files are read as month/day/year (day/month/year when the dates use dashes). The upload's warnings
 say which order was used. Dates written as `2024-03-31` are never ambiguous.

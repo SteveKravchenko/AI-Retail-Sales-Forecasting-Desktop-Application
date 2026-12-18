@@ -59,6 +59,101 @@ def test_number_parsing(raw, expected):
         assert value == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("1.234.567", 1234567.0),
+        ("1,23,45,678", 12345678.0),
+        ("31.01.2024", None),
+        ("1.2.3", None),
+        ("0.750", 0.75),
+        ("0,750", 0.75),
+        ("1234.567", 1234.567),
+    ],
+)
+def test_number_parsing_reads_the_decimal_mark_from_the_value(raw, expected):
+    value = _parse_number(raw)
+    if expected is None:
+        assert pd.isna(value)
+    else:
+        assert value == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "raw,decimal,expected",
+    [
+        ("1.250", ".", 1.25),
+        ("1.250", ",", 1250.0),
+        ("1,250", ".", 1250.0),
+        ("1,250", ",", 1.25),
+        ("-1.250", ",", -1250.0),
+        ("12.5", ",", 12.5),  # the value shows its own decimal mark, whatever the column uses
+        ("1.234,50", ".", 1234.5),
+    ],
+)
+def test_number_parsing_uses_the_column_style_only_when_the_value_is_ambiguous(raw, decimal, expected):
+    assert _parse_number(raw, decimal) == pytest.approx(expected)
+
+
+def test_german_file_reads_dots_as_thousands():
+    data = b"Datum;Menge;Umsatz\n01.01.2024;1.250;2.500,00\n02.01.2024;980;1.960,00\n"
+    parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge", "revenue": "Umsatz"})
+    assert parsed.frame["units"].sum() == 2230
+    assert parsed.frame["revenue"].tolist() == [2500.0, 1960.0]
+    assert parsed.warnings == []
+
+
+def test_german_file_without_decimals_is_settled_by_delimiter_and_dates():
+    data = b"Datum;Menge\n01.01.2024;1.250\n02.01.2024;980\n03.01.2024;1.020\n"
+    parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge"})
+    assert parsed.frame["units"].tolist() == [1250.0, 980.0, 1020.0]
+    assert parsed.warnings == []
+
+
+def test_european_file_keeps_real_decimals():
+    data = b"Datum;Menge;Umsatz\n01.01.2024;0,750;12,5\n02.01.2024;1.250;1.234,50\n"
+    parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge", "revenue": "Umsatz"})
+    assert parsed.frame["units"].tolist() == [0.75, 1250.0]
+    assert parsed.frame["revenue"].tolist() == [12.5, 1234.5]
+
+
+def test_french_file_reads_commas_as_decimals():
+    data = "Date;Quantité;CA\n31/01/2024;1 250;2 500,00\n29/02/2024;1,250;99,90\n".encode()
+    parsed = parse_sales_csv(data, None, {"date": "Date", "units": "Quantité", "revenue": "CA"})
+    assert parsed.frame["units"].tolist() == [1250.0, 1.25]
+    assert parsed.frame["revenue"].tolist() == [2500.0, 99.9]
+    assert parsed.warnings == []
+
+
+def test_us_file_reads_dots_as_decimals():
+    data = b'Date,Units,Revenue\n01/31/2024,"1,250","2,500.00"\n02/29/2024,1.250,99.90\n03/31/2024,12.5,0.750\n'
+    parsed = parse_sales_csv(data)
+    assert parsed.frame["units"].tolist() == [1250.0, 1.25, 12.5]
+    assert parsed.frame["revenue"].tolist() == [2500.0, 99.9, 0.75]
+    assert parsed.warnings == []
+
+
+def test_number_style_from_another_column_settles_the_units():
+    # Tab-delimited with ISO dates gives no hint, but the revenue column shows decimal commas.
+    data = b"Date\tUnits\tRevenue\n2024-01-01\t1.250\t2.500,00\n2024-01-02\t980\t1.960,00\n"
+    parsed = parse_sales_csv(data)
+    assert parsed.frame["units"].tolist() == [1250.0, 980.0]
+    assert parsed.warnings == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "Date\tUnits\n2024-01-01\t1.250\n2024-01-02\t980\n",  # no hint at all
+        "Date;Units\n01/31/2024;1.250\n02/29/2024;980\n",  # European delimiter, US dates
+    ],
+)
+def test_ambiguous_numbers_are_explained(data):
+    parsed = parse_sales_csv(data.encode())
+    assert parsed.frame["units"].tolist() == [1.25, 980.0]
+    assert [w for w in parsed.warnings if "1.250" in w and "1250" in w and "1.25" in w and "Units" in w]
+
+
 def test_semicolon_european_file_with_bom():
     data = "﻿Datum;Menge;Umsatz\n31.01.2024;10;1.234,50\n29.02.2024;12;99,90\n".encode()
     mapping_override = {"date": "Datum", "units": "Menge", "revenue": "Umsatz"}
