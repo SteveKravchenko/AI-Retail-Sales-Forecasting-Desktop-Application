@@ -9,6 +9,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "gpt2: tests that load real GPT-2 weights (set RSF_TEST_GPT2_MODEL)",
+    "gpt_live: tests that call a real GPT server (set RSF_TEST_GPT_BASE_URL and RSF_TEST_GPT_MODEL)",
     "mysql: tests that need a MySQL server (set RSF_TEST_MYSQL_URL)",
 ]
 filterwarnings = [

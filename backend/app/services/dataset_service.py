@@ -80,6 +80,8 @@ def preprocess_frame(frame: pd.DataFrame, preprocessor: LlmPreprocessor) -> tupl
         }
     # Read after the work: an engine that failed part-way through hands over to its fallback.
     summary["engine"] = preprocessor.engine_name
+    if preprocessor.active_model:
+        summary["model"] = preprocessor.active_model
     return frame, summary
 
 

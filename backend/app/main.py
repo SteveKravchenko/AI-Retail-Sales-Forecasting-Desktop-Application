@@ -22,7 +22,8 @@ from .config import Settings, get_settings
 from .context import AppContext
 from .database import Database, DatabaseUnavailableError
 from .errors import AppError
-from .services.llm_preprocessor import LlmPreprocessor, build_preprocessor
+from .services.gpt_preprocessor import build_configured_preprocessor
+from .services.llm_preprocessor import LlmPreprocessor
 
 log = logging.getLogger("app")
 
@@ -106,7 +107,7 @@ def create_app(settings: Settings | None = None, preprocessor: LlmPreprocessor |
     settings = settings or get_settings()
     configure_logging(settings)
     db = Database(settings.database_url, auto_create=settings.database_auto_create)
-    pre = preprocessor or build_preprocessor(settings.llm_enabled, settings.gpt2_model, settings.llm_offline)
+    pre = preprocessor or build_configured_preprocessor(settings)
     ctx = AppContext(settings=settings, db=db, preprocessor=pre, lexicon=LlmPreprocessor(None, enabled=False))
 
     @asynccontextmanager
@@ -114,14 +115,17 @@ def create_app(settings: Settings | None = None, preprocessor: LlmPreprocessor |
         log.info("%s API v%s starting (database: %s)", APP_NAME, __version__, db.display_name)
         db.initialize(force=True)
         if settings.llm_warmup and pre.enabled:
-            threading.Thread(target=pre.warmup, name="gpt2-warmup", daemon=True).start()
+            threading.Thread(target=pre.warmup, name="llm-warmup", daemon=True).start()
         yield
         db.dispose()
 
     app = FastAPI(
         title=f"{APP_NAME} API",
         version=__version__,
-        description="Upload historical sales, train Prophet models with GPT-2 preprocessing and generate forecasts.",
+        description=(
+            "Upload historical sales, train Prophet models with GPT preprocessing (GPT-2, or a current GPT model) "
+            "and generate forecasts."
+        ),
         lifespan=lifespan,
     )
     app.state.ctx = ctx

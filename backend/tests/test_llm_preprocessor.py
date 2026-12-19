@@ -160,7 +160,7 @@ def test_category_judge_is_asked_only_about_pairs_the_string_rules_leave_open():
     asked: list[tuple[str, str]] = []
 
     class SynonymJudge(LlmPreprocessor):
-        def _category_judge(self, keys):
+        def _category_judge(self, groups):
             def judge(a, b, ratio):
                 asked.append(tuple(sorted((a, b))))
                 return {a, b} == {"apparel", "clothing"}
