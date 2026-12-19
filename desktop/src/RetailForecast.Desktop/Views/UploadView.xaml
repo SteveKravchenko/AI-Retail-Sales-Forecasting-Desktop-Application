@@ -13,7 +13,7 @@
                 <StackPanel>
                     <TextBlock Text="Upload CSV" Style="{StaticResource Text.PageTitle}" />
                     <TextBlock Style="{StaticResource Text.PageSubtitle}"
-                               Text="Your uploaded sales files and what GPT-2 preprocessing found in them: detected columns, merged category spellings and classified store notes." />
+                               Text="Your uploaded sales files and what GPT preprocessing found in them: detected columns, merged category spellings and classified store notes." />
                 </StackPanel>
                 <Button Grid.Column="1" Style="{StaticResource Button.Primary}" Command="{Binding BrowseCommand}" VerticalAlignment="Top"
                         AutomationProperties.AutomationId="UploadNewButton">
@@ -112,7 +112,7 @@
                     </Border>
                     <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
                         <StackPanel>
-                            <TextBlock Text="Store notes classified by GPT-2" Style="{StaticResource Text.CardTitle}" Margin="22,18,22,12" />
+                            <TextBlock Text="Classified store notes" Style="{StaticResource Text.CardTitle}" Margin="22,18,22,12" />
                             <DataGrid Style="{StaticResource Table}" ItemsSource="{Binding NoteLabels}" AutomationProperties.AutomationId="NotesGrid">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Event" Binding="{Binding Label}" Width="0.8*" />

@@ -288,6 +288,37 @@ public class UploadViewModelTests
         Assert.Equal(2, vm.Warnings.Count);
         Assert.Contains("GPT-2", vm.PreprocessingText);
     }
+
+    [Fact]
+    public async Task Names_the_gpt_model_that_preprocessed_the_file()
+    {
+        var detail = Fixtures.Json("dataset_detail")
+            .Replace("\"engine\":\"gpt2\"", "\"engine\":\"gpt\",\"model\":\"gpt-oss:20b\"", StringComparison.Ordinal)
+            .Replace("\"units\":\"synonym\"", "\"units\":\"gpt\"", StringComparison.Ordinal);
+        using var host = new TestHost(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/datasets/1", detail));
+        var dashboard = new DashboardViewModel(host.Workspace, host.Navigation, host.Theme, host.Status, host.Dialogs);
+        var vm = new UploadViewModel(host.Workspace, dashboard, host.Status, host.Dialogs);
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.Equal("Preprocessed with the GPT model gpt-oss:20b and the retail lexicon.", vm.PreprocessingText);
+        Assert.Contains(vm.MappingRows, m => m.Field == "Units sold" && m.Method == "GPT semantic match");
+        Assert.Contains(vm.MappingRows, m => m.Field == "Date" && m.Method == "Header name");
+    }
+
+    [Fact]
+    public void Preprocessing_label_names_the_engine()
+    {
+        var pre = Fixtures.Dataset.Preprocessing;
+
+        Assert.Equal("Preprocessed with GPT-2 semantic analysis and the retail lexicon.", UploadViewModel.PreprocessingLabel(pre));
+        Assert.Equal(
+            "Preprocessed with the rule-based retail lexicon (GPT disabled or unavailable).",
+            UploadViewModel.PreprocessingLabel(pre with { Engine = "lexicon" }));
+        Assert.Equal(
+            "Preprocessed with the GPT model chosen in Settings and the retail lexicon.",
+            UploadViewModel.PreprocessingLabel(pre with { Engine = "gpt", Model = null }));
+    }
 }
 
 public class TrainModelViewModelTests
@@ -363,7 +394,7 @@ public class ForecastViewModelTests
         Assert.Equal("Jul 2025", vm.RightRows[0].Month);
         Assert.NotNull(vm.Chart);
         Assert.Contains("334,659", vm.SummaryText);
-        Assert.Contains("GPT-2", vm.ModelText);
+        Assert.Contains("+ store-note events", vm.ModelText);
         Assert.Equal(12, host.Workspace.Options.HorizonMonths);
 
         vm.Show(Fixtures.Forecast3);

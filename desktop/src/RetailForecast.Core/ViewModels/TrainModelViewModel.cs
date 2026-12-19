@@ -13,7 +13,7 @@ public sealed record CandidateRow(string Configuration, string Mape, bool Select
 
 public sealed record ModelRow(long Id, string Scope, string Engine, string Accuracy, string Mape, string Features, string Trained, string Period);
 
-/// <summary>Train Model page: options, back-test metrics and the GPT-2 benefit.</summary>
+/// <summary>Train Model page: options, back-test metrics and what the store-note events add.</summary>
 public sealed partial class TrainModelViewModel : PageViewModel
 {
     public static readonly IReadOnlyList<Option<string>> SeasonalityOptions =
@@ -189,7 +189,7 @@ public sealed partial class TrainModelViewModel : PageViewModel
                     Format.EngineLabel(m.Engine),
                     Format.Percent(m.Metrics.Accuracy),
                     Format.Percent(m.Metrics.Mape),
-                    m.UseLlmFeatures ? "GPT-2 events" : "Sales history only",
+                    m.UseLlmFeatures ? "Store-note events" : "Sales history only",
                     Format.Timestamp(m.CreatedAt),
                     Format.DateRange(m.TrainingStart, m.TrainingEnd)));
             }
@@ -263,14 +263,14 @@ public sealed partial class TrainModelViewModel : PageViewModel
         {
             LlmImproved = model.UseLlmFeatures && improvement > 0;
             LlmBenefitText = LlmImproved
-                ? $"GPT-2 event features reduced the hold-out error by {improvement:0.#}% (MAPE {Format.Percent(m.Mape, 2)} vs {Format.Percent(baseline.Mape, 2)} without them)."
-                : $"GPT-2 event features did not improve accuracy for this series (best MAPE with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only.";
+                ? $"Events from the store notes reduced the hold-out error by {improvement:0.#}% (MAPE {Format.Percent(m.Mape, 2)} vs {Format.Percent(baseline.Mape, 2)} without them)."
+                : $"Events from the store notes did not improve accuracy for this series (best MAPE with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only.";
         }
         else
         {
             LlmImproved = false;
             LlmBenefitText = model.Params.LlmFeaturesRequested == false
-                ? "Trained on sales history only (GPT-2 features switched off)."
+                ? "Trained on sales history only (store-note events switched off)."
                 : "No promotion or disruption notes were found, so the model uses sales history only.";
         }
 
@@ -279,7 +279,7 @@ public sealed partial class TrainModelViewModel : PageViewModel
         {
             var selected = c.SeasonalityMode == model.Params.SeasonalityMode && c.UseLlmFeatures == model.UseLlmFeatures;
             Candidates.Add(new CandidateRow(
-                $"{char.ToUpperInvariant(c.SeasonalityMode[0])}{c.SeasonalityMode[1..]} · {(c.UseLlmFeatures ? "with GPT-2 features" : "sales history only")}",
+                $"{char.ToUpperInvariant(c.SeasonalityMode[0])}{c.SeasonalityMode[1..]} · {(c.UseLlmFeatures ? "with store-note events" : "sales history only")}",
                 Format.Percent(c.Mape, 2),
                 selected));
         }

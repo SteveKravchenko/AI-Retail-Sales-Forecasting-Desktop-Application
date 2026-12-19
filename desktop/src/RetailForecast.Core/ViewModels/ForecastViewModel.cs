@@ -82,7 +82,7 @@ public sealed partial class ForecastViewModel : PageViewModel
         : "Choose a start month and duration, then select Generate.";
 
     public string ModelText => Forecast is { } f
-        ? $"{Format.EngineLabel(f.Engine)}{(f.UsedLlmFeatures ? " + GPT-2 event features" : string.Empty)} · hold-out accuracy {Format.Percent(f.Accuracy)}"
+        ? $"{Format.EngineLabel(f.Engine)}{(f.UsedLlmFeatures ? " + store-note events" : string.Empty)} · hold-out accuracy {Format.Percent(f.Accuracy)}"
         : string.Empty;
 
     /// <summary>Start month as a DateTime for the month picker control.</summary>

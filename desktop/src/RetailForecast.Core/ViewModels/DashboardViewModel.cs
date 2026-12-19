@@ -54,7 +54,7 @@ public sealed partial class DashboardViewModel : PageViewModel
                 return "No model trained yet for this dataset.";
             }
 
-            var llm = model.UseLlmFeatures ? " + GPT-2 features" : string.Empty;
+            var llm = model.UseLlmFeatures ? " + store-note events" : string.Empty;
             return $"Model ready: {Format.EngineLabel(model.Engine)}{llm} · hold-out accuracy {Format.Percent(model.Metrics.Accuracy)}";
         }
     }
@@ -87,7 +87,7 @@ public sealed partial class DashboardViewModel : PageViewModel
         }
 
         DatasetDetail? detail = null;
-        var ok = await RunAsync($"Uploading {Path.GetFileName(path)} and running GPT-2 preprocessing…", async () =>
+        var ok = await RunAsync($"Uploading {Path.GetFileName(path)} and running GPT preprocessing…", async () =>
         {
             detail = await Workspace.UploadAsync(path);
         });

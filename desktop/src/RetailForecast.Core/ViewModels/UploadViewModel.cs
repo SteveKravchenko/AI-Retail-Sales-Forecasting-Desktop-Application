@@ -13,7 +13,7 @@ public sealed record LabelCountRow(string Label, int Count, string Examples);
 
 public sealed record MergeRow(string Canonical, string Variants);
 
-/// <summary>Upload CSV page: datasets list and the GPT-2 preprocessing report of the selected dataset.</summary>
+/// <summary>Upload CSV page: datasets list and the GPT preprocessing report of the selected dataset.</summary>
 public sealed partial class UploadViewModel : PageViewModel
 {
     private static readonly IReadOnlyDictionary<string, string> FieldNames = new Dictionary<string, string>
@@ -30,6 +30,7 @@ public sealed partial class UploadViewModel : PageViewModel
     {
         ["synonym"] = "Header name",
         ["fuzzy"] = "Similar header",
+        ["gpt"] = "GPT semantic match",
         ["gpt2"] = "GPT-2 semantic match",
         ["content"] = "Column contents",
         ["override"] = "Manual mapping",
@@ -157,9 +158,7 @@ public sealed partial class UploadViewModel : PageViewModel
             + $"({Format.DateRange(detail.DateMin, detail.DateMax)}) · {detail.ProductCount} products · {detail.CategoryCount} categories";
 
         var pre = detail.Preprocessing;
-        PreprocessingText = pre.UsedGpt2
-            ? "Preprocessed with GPT-2 semantic analysis and the retail lexicon."
-            : "Preprocessed with the rule-based retail lexicon (GPT-2 disabled or unavailable).";
+        PreprocessingText = PreprocessingLabel(pre);
 
         foreach (var (field, column) in detail.ColumnMapping.OrderBy(kv => FieldOrder(kv.Key)))
         {
@@ -189,6 +188,20 @@ public sealed partial class UploadViewModel : PageViewModel
         {
             Warnings.Add(warning);
         }
+    }
+
+    /// <summary>Names what preprocessed the file: a current GPT model, GPT-2, or only the retail lexicon.</summary>
+    internal static string PreprocessingLabel(PreprocessingSummary pre)
+    {
+        if (pre.UsedGpt)
+        {
+            var model = string.IsNullOrWhiteSpace(pre.Model) ? "chosen in Settings" : pre.Model;
+            return $"Preprocessed with the GPT model {model} and the retail lexicon.";
+        }
+
+        return pre.UsedGpt2
+            ? "Preprocessed with GPT-2 semantic analysis and the retail lexicon."
+            : "Preprocessed with the rule-based retail lexicon (GPT disabled or unavailable).";
     }
 
     private static int FieldOrder(string field) => field switch
