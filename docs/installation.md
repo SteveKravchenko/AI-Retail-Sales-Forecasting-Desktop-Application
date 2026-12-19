@@ -49,7 +49,7 @@ Upgrading to a newer version keeps the existing `backend\.env` and does not ask 
 ### Silent installation
 
 ```bat
-RetailSalesForecasting-Setup-1.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS
+RetailSalesForecasting-Setup-1.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS
 ```
 
 A silent first installation uses the default connection (`rsf` without a password on `127.0.0.1:3306`, database

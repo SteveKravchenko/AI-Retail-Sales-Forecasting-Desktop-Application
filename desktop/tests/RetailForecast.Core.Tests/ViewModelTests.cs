@@ -893,7 +893,7 @@ public class AboutViewModelTests
 
         await vm.OnNavigatedToAsync();
 
-        Assert.Equal("1.0.0", AboutViewModel.AppVersion);
+        Assert.Equal("1.1.0", AboutViewModel.AppVersion);
         Assert.Contains(vm.Components, c => c.Label == "Forecasting engine" && c.Value == "Prophet 1.6.0");
         Assert.Contains(vm.Components, c => c.Label == "Database" && c.Value.StartsWith("MySQL 8.0", StringComparison.Ordinal));
         vm.OpenLogFolderCommand.Execute(null);

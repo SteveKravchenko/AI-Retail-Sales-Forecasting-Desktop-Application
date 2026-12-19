@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build, for example 1.0.0 (manual runs upload the installer as an artifact only)"
+        description: "Version to build, for example 1.1.0 (manual runs upload the installer as an artifact only)"
         required: true
-        default: "1.0.0"
+        default: "1.1.0"
 
 permissions:
   contents: write

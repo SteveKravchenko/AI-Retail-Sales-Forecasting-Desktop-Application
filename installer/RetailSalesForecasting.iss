@@ -6,12 +6,12 @@
 ;   staging\backend   bundled forecasting service (PyInstaller one-folder build)
 ;   staging\models    GPT-2 weights (backend\scripts\download_gpt2.py)
 ;
-; Manual build:  iscc /DAppVersion=1.0.0 installer\RetailSalesForecasting.iss
+; Manual build:  iscc /DAppVersion=1.1.0 installer\RetailSalesForecasting.iss
 
 #define AppName "Retail Sales Forecasting"
 #define AppExe "RetailSalesForecasting.exe"
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #ifndef StagingDir
   #define StagingDir "..\artifacts\staging"
