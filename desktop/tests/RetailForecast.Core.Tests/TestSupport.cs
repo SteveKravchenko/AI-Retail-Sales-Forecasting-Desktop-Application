@@ -207,3 +207,19 @@ public sealed class TempDir : IDisposable
         }
     }
 }
+
+/// <summary>Model list without a server: returns <see cref="Models"/> or fails with <see cref="Error"/>.</summary>
+public sealed class FakeGptCatalog : IGptModelCatalog
+{
+    public IReadOnlyList<string> Models { get; set; } = [];
+
+    public string? Error { get; set; }
+
+    public List<(string BaseUrl, string? ApiKey)> Calls { get; } = [];
+
+    public Task<IReadOnlyList<string>> ListModelsAsync(string baseUrl, string? apiKey, CancellationToken ct = default)
+    {
+        Calls.Add((baseUrl, apiKey));
+        return Error is null ? Task.FromResult(Models) : Task.FromException<IReadOnlyList<string>>(new GptCatalogException(Error));
+    }
+}

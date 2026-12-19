@@ -4,7 +4,22 @@ namespace RetailForecast.Core.Models;
 
 public sealed record DatabaseStatus(bool Connected, string Engine, string? Version, string? Error);
 
-public sealed record LlmStatus(bool Enabled, string Engine, string? Model, bool Loaded, string? Error);
+/// <summary>
+/// Preprocessing engine. <see cref="Engine"/> is "gpt" (a current GPT model), "gpt2" or "lexicon"; with
+/// <see cref="Provider"/> "openai" it names the fallback while the GPT server cannot be used.
+/// </summary>
+public sealed record LlmStatus(
+    bool Enabled,
+    string Engine,
+    string? Model,
+    bool Loaded,
+    string? Error,
+    string? Provider = null,
+    string? Server = null,
+    string? Fallback = null)
+{
+    public bool UsesGptServer => string.Equals(Provider, "openai", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed record HealthResponse(
     string Status,
@@ -38,9 +53,13 @@ public sealed record PreprocessingSummary(
     string? DateFormat,
     string? Delimiter,
     string? Encoding,
-    int? DurationMs)
+    int? DurationMs,
+    string? Model = null)
 {
     public bool UsedGpt2 => string.Equals(Engine, "gpt2", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when a current GPT model (named by <see cref="Model"/>) did the preprocessing.</summary>
+    public bool UsedGpt => string.Equals(Engine, "gpt", StringComparison.OrdinalIgnoreCase);
 }
 
 public record DatasetSummary(

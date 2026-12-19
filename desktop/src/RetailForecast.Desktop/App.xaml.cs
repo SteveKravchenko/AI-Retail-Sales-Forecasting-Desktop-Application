@@ -86,6 +86,7 @@ public partial class App : Application
         services.AddSingleton<TrainModelViewModel>();
         services.AddSingleton<ForecastViewModel>();
         services.AddSingleton<HistoryViewModel>();
+        services.AddSingleton<IGptModelCatalog>(_ => new GptModelCatalog());
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<AboutViewModel>();
         services.AddSingleton<IPageViewModel>(sp => sp.GetRequiredService<DashboardViewModel>());

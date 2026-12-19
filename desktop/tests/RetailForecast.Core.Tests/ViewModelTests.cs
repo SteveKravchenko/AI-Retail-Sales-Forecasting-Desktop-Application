@@ -480,8 +480,8 @@ public class HistoryViewModelTests
 
 public class SettingsViewModelTests
 {
-    private static SettingsViewModel Create(TestHost host) =>
-        new(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), host.Shell, host.Status, host.Dialogs);
+    private static SettingsViewModel Create(TestHost host, FakeGptCatalog? catalog = null) =>
+        new(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), catalog ?? new FakeGptCatalog(), host.Shell, host.Status, host.Dialogs);
 
     [Theory]
     [InlineData("ftp://x", "3306", "http://")]
@@ -584,6 +584,125 @@ public class SettingsViewModelTests
         Assert.Equal("Service not found", host.Dialogs.Errors.Single());
     }
 
+    [Fact]
+    public void Gpt_settings_are_validated()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.OpenAi);
+        Assert.True(vm.IsOpenAi && vm.UsesGptServer && !vm.IsLocalGpt);
+        Assert.Contains("API key", vm.Validate());
+        vm.OpenAiApiKey = "sk-test";
+        Assert.Contains("Load models", vm.Validate());
+        vm.OpenAiModel = "gpt-test";
+        Assert.Null(vm.Validate());
+
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.LocalServer);
+        Assert.Null(vm.Validate()); // Ollama defaults
+        vm.LocalGptServerUrl = "localhost:11434";
+        Assert.Contains("http://", vm.Validate());
+        vm.LocalGptServerUrl = "http://localhost:1234/v1";
+        vm.LocalGptModel = " ";
+        Assert.Contains("gpt-oss", vm.Validate());
+    }
+
+    [Fact]
+    public void Gpt_changes_are_saved_encrypted_and_need_a_restart()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.OpenAi);
+        vm.OpenAiApiKey = " sk-test ";
+        vm.OpenAiModel = "gpt-test";
+
+        Assert.True(vm.ApplyLocal(host.Settings));
+        Assert.Equal(GptProvider.OpenAi, host.Settings.GptProvider);
+        Assert.Equal("sk-test", host.Settings.OpenAiApiKeyProtected); // passthrough protector in tests
+        Assert.Equal("gpt-test", host.Settings.OpenAiModel);
+        Assert.False(vm.ApplyLocal(host.Settings)); // nothing changed since
+
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.LocalServer);
+        vm.LocalGptServerUrl = "http://localhost:1234/v1/";
+        Assert.True(vm.ApplyLocal(host.Settings));
+        Assert.Equal("http://localhost:1234/v1", host.Settings.LocalGptServerUrl);
+
+        var reloaded = Create(host);
+        Assert.Equal(GptProvider.LocalServer, reloaded.SelectedGptProvider.Value);
+        Assert.Equal("sk-test", reloaded.OpenAiApiKey);
+    }
+
+    [Fact]
+    public async Task Load_models_lists_the_server_models_and_picks_the_newest()
+    {
+        using var host = new TestHost();
+        var catalog = new FakeGptCatalog { Models = ["gpt-new", "gpt-old"] };
+        var vm = Create(host, catalog);
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.OpenAi);
+        vm.OpenAiApiKey = "sk-test";
+
+        await vm.LoadGptModelsCommand.ExecuteAsync(null);
+
+        Assert.Equal(("https://api.openai.com/v1", "sk-test"), catalog.Calls.Single());
+        Assert.Equal(["gpt-new", "gpt-old"], vm.GptModels);
+        Assert.Equal("gpt-new", vm.OpenAiModel);
+        Assert.True(vm.GptModelsOk);
+        Assert.Contains("api.openai.com offers 2 models (newest first)", vm.GptModelsResult);
+
+        vm.SelectedGptModel = "gpt-old";
+        Assert.Equal("gpt-old", vm.OpenAiModel);
+    }
+
+    [Fact]
+    public async Task Load_models_flags_a_model_the_server_does_not_offer()
+    {
+        using var host = new TestHost();
+        var catalog = new FakeGptCatalog { Models = ["gpt-oss:20b"] };
+        var vm = Create(host, catalog);
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.LocalServer);
+        vm.LocalGptModel = "gpt-oss:120b";
+
+        await vm.LoadGptModelsCommand.ExecuteAsync(null);
+
+        Assert.Equal(("http://localhost:11434/v1", (string?)null), catalog.Calls.Single());
+        Assert.False(vm.GptModelsOk);
+        Assert.Contains("'gpt-oss:120b' is not one of them", vm.GptModelsResult);
+        Assert.Equal("gpt-oss:120b", vm.LocalGptModel);
+    }
+
+    [Fact]
+    public async Task Load_models_reports_server_problems()
+    {
+        using var host = new TestHost();
+        var catalog = new FakeGptCatalog { Error = "Nothing answers at http://localhost:11434/v1." };
+        var vm = Create(host, catalog);
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.LocalServer);
+
+        await vm.LoadGptModelsCommand.ExecuteAsync(null);
+
+        Assert.False(vm.GptModelsOk);
+        Assert.Equal("Nothing answers at http://localhost:11434/v1.", vm.GptModelsResult);
+        Assert.Empty(vm.GptModels);
+
+        vm.SelectedGptProvider = SettingsViewModel.GptProviderOptions.Single(o => o.Value == GptProvider.OpenAi);
+        await vm.LoadGptModelsCommand.ExecuteAsync(null); // no key yet: not sent
+        Assert.Single(catalog.Calls);
+        Assert.Contains("API key", vm.GptModelsResult);
+    }
+
+    [Fact]
+    public void Gpt_labels()
+    {
+        Assert.Equal(
+            "GPT model gpt-oss:20b at localhost:11434 ready",
+            SettingsViewModel.LlmLabel(new LlmStatus(true, "gpt", "gpt-oss:20b", true, null, "openai", "localhost:11434", "gpt2")));
+        Assert.Contains(
+            "checked on first use",
+            SettingsViewModel.LlmLabel(new LlmStatus(true, "gpt", "gpt-test", false, null, "openai", "api.openai.com", "gpt2")));
+        Assert.Equal(
+            "GPT-2 until the GPT model gpt-test at api.openai.com answers: The API key was refused.",
+            SettingsViewModel.LlmLabel(new LlmStatus(true, "gpt2", "gpt-test", false, "The API key was refused.", "openai", "api.openai.com", "gpt2")));
+    }
+
     [Theory]
     [InlineData(false, "gpt2", true, null, "switched off")]
     [InlineData(true, "gpt2", true, null, "loaded")]
@@ -605,7 +724,7 @@ public class MainViewModelTests
             new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs),
             new ForecastViewModel(host.Workspace, host.Theme, new ForecastExporter(), host.Shell, host.Status, host.Dialogs),
             new HistoryViewModel(host.Workspace, host.Navigation, host.Status, host.Dialogs),
-            new SettingsViewModel(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), host.Shell, host.Status, host.Dialogs),
+            new SettingsViewModel(host.Workspace, host.Theme, host.Backend, new PassthroughSecretProtector(), new FakeGptCatalog(), host.Shell, host.Status, host.Dialogs),
             new AboutViewModel(host.Workspace, host.Shell, host.Backend, host.Status, host.Dialogs),
         ];
         return new MainViewModel(host.Workspace, host.Navigation, pages, host.Status, host.Backend, host.Theme, host.Dialogs)
