@@ -12,7 +12,7 @@ the API is complete enough to script uploads and forecasts. While the service ru
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | [`/health`](#get-health) | Service, database and GPT-2 status |
+| GET | [`/health`](#get-health) | Service, database and GPT status |
 | POST | [`/datasets`](#post-datasets) | Upload a CSV |
 | GET | `/datasets` | List datasets (newest first) |
 | GET | `/datasets/{id}` | Dataset details incl. column mapping, preprocessing summary, warnings |
@@ -29,7 +29,7 @@ the API is complete enough to script uploads and forecasts. While the service ru
 | DELETE | `/forecasts/{id}` | Delete a forecast |
 | GET / PUT | [`/settings`](#get--put-settings) | Server-side settings |
 | GET | `/dashboard/summary` | Counts and the latest dataset, model and forecast |
-| POST | [`/preprocessing/classify-notes`](#post-preprocessingclassify-notes) | Classify store notes with GPT-2 |
+| POST | [`/preprocessing/classify-notes`](#post-preprocessingclassify-notes) | Classify store notes with the GPT model |
 
 ## GET /health
 
@@ -39,7 +39,10 @@ the API is complete enough to script uploads and forecasts. While the service ru
   "version": "1.0.0",
   "app_name": "Retail Sales Forecasting",
   "database": { "connected": true, "engine": "MySQL", "version": "8.0.46", "error": null },
-  "llm": { "enabled": true, "engine": "gpt2", "model": "models/gpt2", "loaded": true, "error": null },
+  "llm": {
+    "enabled": true, "engine": "gpt2", "provider": "gpt2", "model": "models/gpt2",
+    "server": null, "fallback": null, "loaded": true, "error": null
+  },
   "forecasting_engine": "prophet",
   "prophet_version": "1.6.0",
   "server_time": "2026-12-16T14:36:37.268943Z"
@@ -47,8 +50,22 @@ the API is complete enough to script uploads and forecasts. While the service ru
 ```
 
 `/health` answers 200 whenever the service runs. When MySQL cannot be reached, `status` is `"degraded"` and
-`database.connected` is `false`, with the reason in `error`. `llm.engine` is `"lexicon"` when GPT-2 is switched off
-or could not be loaded.
+`database.connected` is `false`, with the reason in `error`.
+
+`llm.engine` is the engine the next upload will use: `"gpt2"`, `"gpt"` or `"lexicon"`. It is `"lexicon"` when GPT
+preprocessing is switched off or GPT-2 could not be loaded. With `RSF_LLM_PROVIDER=openai` the service uses a GPT
+model through an OpenAI-compatible API, and `llm` looks like this:
+
+```json
+{
+  "enabled": true, "engine": "gpt", "provider": "openai", "model": "gpt-oss:20b",
+  "server": "localhost:11434", "fallback": "gpt2", "loaded": true, "error": null
+}
+```
+
+`loaded` is `true` once the server has confirmed that it offers the model. When the server cannot be reached or
+refuses the request, `engine` falls back to `fallback` (`"gpt2"`, or `"lexicon"` without GPT-2) and `error` gives
+the reason. `/health` never waits for the GPT server or for GPT-2 to load.
 
 ## POST /datasets
 
@@ -88,6 +105,11 @@ Returns `201` with the dataset details:
 }
 ```
 
+`preprocessing.engine` names what preprocessed the file: `"gpt"` (then `preprocessing.model` names the GPT model,
+for example `"gpt-oss:20b"`), `"gpt2"` or `"lexicon"`. In `preprocessing.column_mapping_methods`, a column matched
+by the language model shows as `"gpt"` or `"gpt2"`; the other methods are `"synonym"`, `"fuzzy"`, `"content"` and
+`"override"`.
+
 Errors: `422` when the file cannot be parsed, has no date or units column, or is not a CSV/TSV/TXT file; `413` when
 it is too large.
 
@@ -104,7 +126,7 @@ it is too large.
 }
 ```
 
-The intensities are the share of the month's records whose store note GPT-2 classified as that event.
+The intensities are the share of the month's records whose store note was classified as that event.
 
 ## POST /models/train
 
@@ -216,7 +238,7 @@ afterwards. `history_months_in_chart` (3 to 60) is the number of history months 
 
 ## POST /preprocessing/classify-notes
 
-Classifies store notes without uploading a file. This is useful to see what GPT-2 makes of your notes.
+Classifies store notes without uploading a file. This is useful to see what the GPT model makes of your notes.
 
 ```json
 { "notes": ["Spring clearance -30%", "Out of stock, DC delayed", "Black Friday weekend", "Price check completed"] }

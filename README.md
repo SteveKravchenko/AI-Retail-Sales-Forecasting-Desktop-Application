@@ -10,7 +10,7 @@ forecasting model and get 3-, 6- or 12-month predictions as a chart and a table,
 | **Desktop client** | C# / .NET 8 WPF, MVVM (CommunityToolkit.Mvvm), OxyPlot charts, light and dark themes |
 | **Forecasting service** | Python / FastAPI, started automatically by the desktop app |
 | **Forecasting** | Prophet with automatic model selection on a hold-out window |
-| **Preprocessing** | GPT-2 semantic analysis: column detection, category clean-up and store-note events |
+| **Preprocessing** | GPT: column detection, category clean-up and store-note events. GPT-2 is built in; gpt-oss or the latest OpenAI GPT models can be chosen in Settings |
 | **Storage** | MySQL 8 (datasets, monthly series, trained models, forecast history) |
 
 ## What it does
@@ -18,12 +18,13 @@ forecasting model and get 3-, 6- or 12-month predictions as a chart and a table,
 1. **Upload CSV.** Drag a sales export onto the dashboard. The service detects the date, units, revenue, product,
    category and notes columns, even when they are named "Txn Day" or "Qty Shipped". It also detects the file's
    encoding, delimiter, date formats and number formats, and reports any rows it had to skip.
-2. **GPT-2 preprocessing.** GPT-2 embeddings merge category spellings ("Electronics", "ELEC.", "electronic") and
-   classify free-text store notes as *promotion*, *disruption*, *holiday* or *other*. Monthly promotion and
-   disruption intensities become extra regressors for the forecasting model.
+2. **GPT preprocessing.** A GPT model merges category spellings ("Electronics", "ELEC.", "electronic") and
+   classifies free-text store notes as *promotion*, *disruption*, *holiday* or *other*. Monthly promotion and
+   disruption intensities become extra regressors for the forecasting model. GPT-2 is built in and works offline;
+   newer GPT models can be chosen in Settings (see [GPT models](#gpt-models)).
 3. **Train Model.** Prophet is back-tested on the most recent months in several configurations: additive or
-   multiplicative seasonality, each with and without the GPT-2 event features. The most accurate one is kept. The
-   page shows accuracy, MAPE, MAE and RMSE, and how much the GPT-2 features reduced the error. On the sample data
+   multiplicative seasonality, each with and without the store-note events. The most accurate one is kept. The
+   page shows accuracy, MAPE, MAE and RMSE, and how much the events reduced the error. On the sample data
    they cut the hold-out MAPE from 3.47% to 2.65%.
 4. **Generate Forecast.** Choose a start month and a duration of 3, 6 or 12 months, for all products or one
    category. You get a chart of history and forecast, a month-by-month table with prediction intervals (80% by default), and
@@ -35,6 +36,26 @@ forecasting model and get 3-, 6- or 12-month predictions as a chart and a table,
 | ![Dashboard](docs/images/dashboard-light.png) | ![Train Model](docs/images/train-model.png) |
 | **Upload CSV** | **Forecast History** |
 | ![Upload CSV](docs/images/upload-csv.png) | ![Forecast History](docs/images/forecast-history.png) |
+
+## GPT models
+
+**Settings → GPT preprocessing** chooses which GPT reads the sales file:
+
+| Choice | Runs | Needs | Good to know |
+|---|---|---|---|
+| **GPT-2** (default) | Inside the app | Nothing | Installed with the app and works offline. |
+| **gpt-oss** | On your PC, through [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) | About 16 GB of memory and a 12–14 GB download | OpenAI's newest open-weight GPT (Apache 2.0). Nothing leaves the PC. |
+| **Latest GPT** | At OpenAI, through the API | An OpenAI API key and internet | Paid per use. Column headers, distinct store notes and category names are sent to OpenAI; sales figures are not. |
+
+The newest GPT models (the GPT-5 and later families) are offered only through OpenAI's API, so they cannot be
+built into the installer. gpt-oss is the newest GPT that OpenAI publishes for download, and runs on a PC through
+Ollama or LM Studio. **Load models** lists the models your key or server offers. If the chosen model cannot be
+reached, GPT-2 does the work, and the upload never fails because of it.
+
+On the sample file, GPT-2 and gpt-oss-20b give the same labels, so the forecast is the same. On harder notes
+gpt-oss is right where GPT-2 is not: "No discount this week" is *other*, not a promotion, and "Two for one on pasta
+sauces" is a *promotion*. On a 4-core CPU, gpt-oss-20b took 100 seconds to read the sample file; GPT-2 took 4 seconds.
+See [Choosing a GPT model](docs/user-guide.md#choosing-a-gpt-model).
 
 ## Getting started
 
@@ -75,7 +96,7 @@ See [Development](docs/development.md) for tests, the database setup and buildin
 |---|---|
 | [User guide](docs/user-guide.md) | Every page of the app, the CSV format, exports and troubleshooting |
 | [Installation](docs/installation.md) | MySQL preparation, installer, configuration, uninstalling |
-| [Architecture](docs/architecture.md) | Components, data flow, GPT-2 preprocessing, model selection, database schema |
+| [Architecture](docs/architecture.md) | Components, data flow, GPT preprocessing, model selection, database schema |
 | [REST API](docs/api.md) | Endpoints of the forecasting service with examples |
 | [Development](docs/development.md) | Local setup, tests, CI, building the installer, releasing |
 
@@ -83,8 +104,8 @@ See [Development](docs/development.md) for tests, the database setup and buildin
 
 ```
 backend/            FastAPI forecasting service (Python)
-  app/              API, CSV ingestion, GPT-2 preprocessing, Prophet engine, MySQL models
-  tests/            pytest suite (SQLite and MySQL, real GPT-2)
+  app/              API, CSV ingestion, GPT preprocessing, Prophet engine, MySQL models
+  tests/            pytest suite (SQLite and MySQL, real GPT-2, optional live GPT server)
   packaging/        PyInstaller spec for the bundled RetailForecastApi.exe
   sql/              MySQL 8 schema (reference DDL)
 desktop/            .NET 8 solution

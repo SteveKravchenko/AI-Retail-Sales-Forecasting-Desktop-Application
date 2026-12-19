@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Newer GPT models for preprocessing. **Settings → GPT preprocessing** chooses which GPT reads the sales file:
+  - the built-in GPT-2, which works offline and stays the default;
+  - gpt-oss, OpenAI's newest downloadable GPT, running on the buyer's PC in Ollama or LM Studio;
+  - the latest GPT models through the OpenAI API, with an API key stored encrypted with DPAPI.
+- **Load models** lists the models that the key or server offers.
+- A current GPT model reads the column headers, category names and store notes itself, and answers in JSON with
+  fixed labels. GPT-2 compares them with examples, so wording such as "No discount this week" no longer counts as a
+  promotion.
+- If the GPT server cannot be reached, GPT-2 does the work, so an upload never fails because of it.
+- The service is configured with `RSF_LLM_PROVIDER` and `RSF_OPENAI_*`.
+- `/health` reports the GPT model, its server and the fallback.
+- The upload summary names the model that preprocessed the file.
+
+### Changed
+
+- Pages, exports and the About text no longer call every preprocessing step "GPT-2". Event features are
+  "store-note events", and the Upload page names the model that actually read the file.
+
 ### Security
 
 - The forecasting service refuses requests from other websites. A web page open in the buyer's browser could upload,
@@ -14,6 +34,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Health checks answer at once while GPT-2 is loading. They used to wait for the load, about 4.5 seconds at start-up,
+  longer than the desktop app's 3-second timeout.
 - Monthly files with day-first dates such as `01/02/2024` for 1 February no longer lose most of their months. When the
   day order is not certain, the upload says how the dates were read.
 - Rows with an unquoted comma are repaired when only one reading makes sense, and otherwise counted and explained. They

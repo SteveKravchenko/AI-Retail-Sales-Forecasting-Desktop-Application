@@ -28,7 +28,7 @@ The **footer** shows:
 - the result of the last action on the right, for example *Forecast generated successfully*.
 
 The app starts the forecasting service in the background when it opens and stops it when you close the app.
-Loading GPT-2 takes a few seconds the first time.
+Loading GPT-2, or checking the GPT server you chose, takes a few seconds the first time.
 
 ## Dashboard
 
@@ -48,7 +48,7 @@ The sun/moon icon in the top-right corner switches between the light and dark th
 ## Preparing your CSV
 
 Any export with one row per sale or per product per day/week/month works. Column names do not have to match exactly:
-the service recognises common names, and GPT-2 matches unusual headers by meaning. It also checks the contents of
+the service recognises common names, and the GPT model matches unusual headers by meaning. It also checks the contents of
 each column, so a column named "Day" full of numbers is not mistaken for dates.
 
 | Field | Required | Recognised names (examples) |
@@ -96,7 +96,7 @@ a slump in sales too, so it is also left out of training and named in the upload
 the first date in the file, add a row with 0 units dated on the 1st of that month and upload the file again.
 
 **Store notes** help the forecast. Short free-text remarks such as "Spring clearance -30%", "Out of stock, DC
-delayed" or "Black Friday weekend" are classified by GPT-2 as promotions, disruptions or holidays, and the model
+delayed" or "Black Friday weekend" are classified by the GPT model as promotions, disruptions or holidays, and the model
 learns how much they move sales.
 
 The bundled `sample-data\historical_sales_data.csv` (installed in the application folder) is a realistic 4-year
@@ -109,10 +109,13 @@ example with 28 products, 6 categories, inconsistent category spellings and stor
 This page lists every uploaded dataset with its rows, months, categories and period. **Upload CSV File** adds
 another one. Select a dataset to see what preprocessing found:
 
-- **Detected columns:** which CSV column was used for each field, and how it was recognised (header name, GPT-2
-  similarity or column contents).
-- **Merged categories:** spelling variants that GPT-2 and the lexicon merged into one category.
-- **Store notes classified by GPT-2:** how many notes were promotions, disruptions, holidays or other, with examples.
+- **Detected columns:** which CSV column was used for each field, and how it was recognised (header name, similar
+  header, GPT semantic match or column contents).
+- **Merged categories:** spelling variants that the GPT model and the lexicon merged into one category.
+- **Classified store notes:** how many notes were promotions, disruptions, holidays or other, with examples.
+
+The line under the file name says which model preprocessed the file: GPT-2, a GPT model such as `gpt-oss:20b`, or
+only the keyword rules.
 - **Warnings:** rows that were skipped and why, and a first or last month that looks unfinished.
 
 **Set as active** chooses the dataset used by the Train Model and Generate Forecast pages. **Delete** removes the
@@ -128,7 +131,7 @@ dataset together with its models and forecasts.
 | Products | All products, or one category (each scope has its own model) |
 | Seasonality | **Automatic (best fit)** tries additive and multiplicative yearly seasonality and keeps the better one |
 | Test on last | How many recent months are held back to measure accuracy. Automatic uses up to 6 |
-| Use GPT-2 event features | Adds the monthly promotion and disruption intensities from store notes as model inputs |
+| Use events from the store notes | Adds the monthly promotion and disruption intensities from store notes as model inputs |
 
 **Train Model** back-tests every configuration on the held-back months, then retrains the best one on all data
 except an [unfinished first or last month](#preparing-your-csv).
@@ -136,7 +139,7 @@ The results show:
 
 - **Accuracy** (100% − MAPE), **MAPE** (mean absolute percentage error), **MAE** and **RMSE** on the hold-out
   months. MAE and RMSE are in units per month;
-- **GPT-2 preprocessing impact:** how much the event features reduced the error compared with the best model
+- **Store-note events impact:** how much the event features reduced the error compared with the best model
   without them. If they did not help for your data, the app says so and uses sales history only;
 - **Configurations compared:** each candidate and its MAPE, with the selected one marked;
 - **Saved models:** earlier models for the dataset, which can be deleted.
@@ -181,8 +184,9 @@ can export it. **Delete** removes it.
 ![Settings](images/settings.png)
 
 - **Appearance & forecasting:** theme (light or dark), default duration, prediction interval (80%, 90% or 95%;
-  applies to models trained afterwards), months of history shown in the chart, and whether GPT-2 preprocessing is
-  used for new uploads. When it is off, keyword rules are used instead.
+  applies to models trained afterwards) and months of history shown in the chart.
+- **GPT preprocessing:** whether a GPT model reads new uploads, and which one (see
+  [Choosing a GPT model](#choosing-a-gpt-model)). When it is off, keyword rules are used instead.
 - **Forecasting service:** the service URL (default `http://127.0.0.1:8000/`) and whether the app starts the
   service itself. You can also set a different service executable or a Python interpreter (developers only).
   **Test connection** checks the service and database, **Restart service** restarts it, and **Open log folder**
@@ -193,6 +197,55 @@ can export it. **Delete** removes it.
 
 **Save** applies the changes. A restart of the service is offered when a change needs one.
 **Reset to defaults** restores the original values.
+
+## Choosing a GPT model
+
+**Settings → GPT preprocessing → GPT model** has three choices. Each one does the same three jobs: it matches
+unusual column headers, merges category spellings and classifies store notes.
+
+| | GPT-2 (default) | gpt-oss on this computer | Latest GPT through the OpenAI API |
+|---|---|---|---|
+| Runs | Inside the app | On your PC, in Ollama or LM Studio | At OpenAI |
+| Needs | Nothing | About 16 GB of memory and a 12–14 GB download | An OpenAI API key and internet |
+| Cost | Free | Free (Apache 2.0) | Paid per use |
+| Data leaves the PC | No | No | Column headers, distinct store notes and category names |
+| Reads notes | By comparing them with examples | By understanding them | By understanding them |
+
+GPT-2 reads text by comparing it with examples, so unusual wording can fool it. For example, it labels "No discount
+this week" as a promotion. In testing, gpt-oss-20b labelled it correctly as *other*.
+
+### gpt-oss on this computer
+
+gpt-oss-20b is the newest GPT model that OpenAI publishes for download.
+
+1. Install [Ollama](https://ollama.com) and run `ollama pull gpt-oss:20b`. Or install
+   [LM Studio](https://lmstudio.ai), download `openai/gpt-oss-20b`, and start its local server.
+2. In Settings, choose **gpt-oss · on this computer (Ollama or LM Studio)**. The defaults suit Ollama:
+   `http://localhost:11434/v1` and `gpt-oss:20b`. For LM Studio, use `http://localhost:1234/v1` and
+   `openai/gpt-oss-20b`.
+3. Click **Load models** to check that the server answers, and pick the model from the list.
+4. Click **Save** and let the app restart the service.
+
+Without a graphics card, gpt-oss is slower than GPT-2. On a 4-core CPU it took about 100 seconds to read the sample
+file; GPT-2 took 4 seconds. Each distinct note, category and header is read only once, so a long file with
+repetitive notes does not take much longer.
+
+### Latest GPT through the OpenAI API
+
+The newest GPT models run only at OpenAI.
+
+1. Create an API key at [platform.openai.com](https://platform.openai.com/api-keys). The account needs credit.
+2. In Settings, choose **Latest GPT · OpenAI API (API key and internet)** and paste the key.
+3. Click **Load models** and pick a model. The list shows the chat models your key can use, newest first.
+4. Click **Save** and let the app restart the service.
+
+The key is encrypted for your Windows account (DPAPI). Sales figures, product names and dates are never sent.
+
+### When the GPT model cannot be reached
+
+If the server is not running, the key is refused or the account has no credit left, GPT-2 does the work and the
+upload still succeeds. **Test connection** and the About page then show *GPT-2 until the GPT model … answers*,
+followed by the reason. The Upload page names the model that preprocessed each file.
 
 ## About
 
@@ -208,4 +261,6 @@ where the logs are.
 | "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
 | "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |
 | About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded. Forecasts still work using keyword rules. Check `backend.log` for the reason. |
+| About shows "GPT-2 until the GPT model … answers" | The chosen GPT server did not answer or refused the request; the reason follows. Start Ollama or LM Studio, or check the API key and the account's credit, then **Restart service**. GPT-2 does the work meanwhile. |
+| **Load models** says "Nothing answers at …" | Ollama or LM Studio is not running, or its server address differs. In LM Studio, start the server on the Developer tab. |
 | Anything else | Logs are in `%LOCALAPPDATA%\RetailSalesForecasting\logs` (desktop) and `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs` (service). |

@@ -15,14 +15,17 @@ flowchart LR
         end
         subgraph Service["RetailForecastApi.exe (Python / FastAPI)"]
             API["REST API /api/v1"] --> Ingest["CSV ingestion"]
-            Ingest --> GPT2["GPT-2 preprocessing"]
+            Ingest --> GPT["GPT preprocessing<br/>(GPT-2 built in)"]
             API --> Train["Model training<br/>(Prophet, back-testing)"]
             API --> Forecast["Forecasting"]
         end
         Manager -- "starts / stops" --> Service
         Client -- "HTTP JSON" --> API
+        Local["Ollama / LM Studio<br/>(gpt-oss)"]
     end
     Service -- "SQLAlchemy / PyMySQL" --> DB[("MySQL 8")]
+    GPT -. "optional, chat API" .-> Local
+    GPT -. "optional, HTTPS + API key" .-> OpenAI["OpenAI API<br/>(latest GPT models)"]
 ```
 
 ## Desktop client
@@ -46,8 +49,9 @@ Windows-specific piece sits behind an interface (`IDialogService`, `IThemeServic
 at the configured URL. If none does, it looks for `backend\RetailForecastApi.exe` next to the app, or, in a
 development checkout, `backend/run_server.py` in a parent folder. It starts that process hidden and redirects its
 output to `backend-console.log`, then polls `/api/v1/health` until the service is ready (90 s timeout, failing early
-if the process exits). It passes `RSF_DATA_DIR`, turns on GPT-2 warm-up and, when the user enabled it, passes the
-MySQL connection from Settings, decrypting the password with DPAPI. The process is stopped when the app exits. A
+if the process exits). It passes `RSF_DATA_DIR`, turns on the GPT warm-up, passes the GPT
+choice from Settings (`RSF_LLM_PROVIDER`, `RSF_OPENAI_*`, with the API key decrypted with DPAPI) and, when the user
+enabled it, passes the MySQL connection from Settings, decrypting the password the same way. The process is stopped when the app exits. A
 named mutex keeps a second copy of the app from starting another service.
 
 **Themes.** `Light.xaml` and `Dark.xaml` define the same `Color.*` and `Brush.*` keys. Views use
@@ -59,12 +63,14 @@ themes define exactly the same keys.
 
 ```
 backend/app/
-  main.py               create_app(): logging, database, GPT-2 preprocessor, routes, error handlers
+  main.py               create_app(): logging, database, GPT preprocessor, routes, error handlers
   config.py             Settings (RSF_* environment variables / .env)
   api/routes.py         REST endpoints (see api.md)
   services/
     csv_ingest.py       encoding, delimiter, header mapping, date/number parsing, validation
     llm_preprocessor.py GPT-2 encoder, column mapping, category merging, note classification
+    gpt_preprocessor.py the same steps answered by a GPT chat model, with GPT-2 as the fallback
+    gpt_client.py       OpenAI-compatible chat client: JSON answers, retries, model list
     dataset_service.py  upload pipeline -> sales_records + monthly_sales
     forecasting.py      Prophet engine, seasonal-trend fallback, back-testing, model selection
     model_service.py    training orchestration and persistence
@@ -79,17 +85,24 @@ backend/app/
 flowchart TD
     A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, cp1252, Latin-1)"]
     B --> C["Sniff delimiter<br/>, ; tab |"]
-    C --> D["Map headers to fields<br/>synonyms → fuzzy match → GPT-2 similarity,<br/>checked against column contents"]
+    C --> D["Map headers to fields<br/>synonyms → fuzzy match → GPT match,<br/>checked against column contents"]
     D --> E["Parse dates and numbers<br/>(ISO/US/EU, currencies, separators)"]
     E --> F["Drop invalid rows<br/>(counted as warnings)"]
-    F --> G["GPT-2: merge category spellings"]
-    F --> H["GPT-2: classify store notes<br/>promotion / disruption / holiday / other"]
+    F --> G["GPT: merge category spellings"]
+    F --> H["GPT: classify store notes<br/>promotion / disruption / holiday / other"]
     G --> I["sales_records"]
     H --> I
     I --> J["monthly_sales per scope<br/>units, revenue, promo_intensity, disruption_intensity"]
 ```
 
-### GPT-2 preprocessing
+### GPT preprocessing
+
+The preprocessing language model is chosen by `RSF_LLM_PROVIDER`. With `gpt2` (the default) the built-in GPT-2 does
+the work as described next. With `openai`, a current GPT model does it through a chat API (see
+[A GPT model through a chat API](#a-gpt-model-through-a-chat-api)), and GPT-2 stands by. Either way the
+deterministic retail lexicon runs alongside, and the string rules for categories apply first.
+
+#### GPT-2 (built in)
 
 GPT-2 is used as a **semantic text encoder**, not as a text generator. Each short text (a header, a category label,
 a store note) is embedded as the mean of the hidden states of GPT-2's middle layers (6 to 8). Raw GPT-2 vectors are
@@ -108,6 +121,34 @@ The share of each month's records flagged as promotion or disruption becomes `pr
 `disruption_intensity` in `monthly_sales`. If `torch`, `transformers` or the weights are missing, the service logs
 why and uses the lexicon alone, so uploads never fail because of GPT-2.
 
+#### A GPT model through a chat API
+
+GPT-2 can only embed text, so its steps compare vectors with prototype phrases. A current GPT model reads the text
+and answers the question itself. `GptPreprocessor` (`services/gpt_preprocessor.py`) asks it through the OpenAI Chat
+Completions API, which OpenAI, Ollama and LM Studio all offer (`services/gpt_client.py`). Every answer must be JSON
+that follows a fixed schema (`response_format: json_schema`). Servers that do not support schemas get `json_object` with the schema in the
+prompt.
+
+1. **Column mapping.** A header that the dictionary does not know is sent with the field descriptions. The model
+   answers with a field, or "none", and its certainty (high, medium or low: confidence 0.9, 0.75 or 0.6). The column
+   contents must still agree.
+2. **Category normalisation.** Up to three spellings of each category group go out in one request. The model returns
+   the groups that name the same department; the prompt forbids merging broader or narrower categories ("Toys"
+   and "Toys & Games"). The answer decides the pairs that the string rules leave open.
+3. **Store-note events.** Distinct notes go out in batches of 40, at most four requests at a time, each note cut
+   to 300 characters. The model labels every note, and its label overrules a keyword hit, so "No discount this
+   week" is *other*. Where the model and the lexicon agree, confidence is 0.95.
+
+Only column headers, distinct notes and category names leave the service; sales figures, products and dates do not.
+Answers are cached, so a repeated note or header is asked once. Requests are retried on `429` and `5xx`, honouring
+`Retry-After`. At start-up the warm-up checks with `GET /models` that the server offers the model. If the server
+cannot be reached, the work goes to GPT-2. If the key is refused, the model is unknown or the account has no credit,
+no further requests are sent. `/health` reports the model, the server and the fallback.
+
+On the sample file, gpt-oss-20b and GPT-2 produce the same labels, merges and columns, so the models are the same.
+In the live tests (`pytest -m gpt_live`), gpt-oss-20b labels notes such as "No discount this week" (*other*) and "Two
+for one on pasta sauces" (*promotion*) correctly; GPT-2 does not.
+
 ### Training and model selection
 
 ```mermaid
@@ -115,8 +156,8 @@ flowchart LR
     S["Monthly series<br/>(gaps filled with 0,<br/>unfinished first and last<br/>months left out)"] --> H["Split: train / hold-out<br/>(last ≤ 6 months)"]
     H --> C1["additive"]
     H --> C2["multiplicative"]
-    H --> C3["additive + GPT-2 regressors"]
-    H --> C4["multiplicative + GPT-2 regressors"]
+    H --> C3["additive + event regressors"]
+    H --> C4["multiplicative + event regressors"]
     C1 & C2 & C3 & C4 --> M["Score each on hold-out (MAPE)"]
     M --> B["Best configuration"]
     B --> R["Refit on full history → trained_models"]
@@ -131,10 +172,10 @@ flowchart LR
   and its sales start later in the month than usual. When those six months usually have a single date, each row is a
   month's total, so the first month is kept whatever day it is dated.
 - Each candidate is a Prophet model with yearly seasonality (fewer Fourier terms, or none, for short histories), no
-  weekly or daily seasonality, and changepoint prior 0.05. With GPT-2 features on, the
+  weekly or daily seasonality, and changepoint prior 0.05. With the store-note events on, the
   two intensities are added as extra regressors.
-- Every candidate is scored on the same hold-out window. The lowest MAPE wins, and GPT-2 features win ties.
-  The best configuration *without* GPT-2 features is stored as the `baseline`, so the app can show how much the
+- Every candidate is scored on the same hold-out window. The lowest MAPE wins, and event features win ties.
+  The best configuration *without* event features is stored as the `baseline`, so the app can show how much the
   preprocessing helped (`llm_improvement_pct`).
 - For future months, `promo_intensity` follows each calendar month's historical average, because promotions are
   largely seasonal and planned. `disruption_intensity` is assumed to be zero.
@@ -142,8 +183,8 @@ flowchart LR
   retraining. If Prophet cannot fit a series, a small seasonal-trend regression is used instead and a warning is
   recorded.
 
-On the sample data, the selected model (multiplicative + GPT-2 features) reaches a hold-out MAPE of 2.65%, against
-3.47% for the best model without GPT-2 features: a 23.7% lower error.
+On the sample data, the selected model (multiplicative + event features) reaches a hold-out MAPE of 2.65%, against
+3.47% for the best model without them: a 23.7% lower error.
 
 ### Forecasting
 
@@ -168,11 +209,11 @@ erDiagram
 | Table | Contents |
 |---|---|
 | `datasets` | One row per upload: file details, row counts, period, column mapping, preprocessing summary (JSON), warnings |
-| `sales_records` | Clean rows: date, product, normalised category, units, revenue, note, GPT-2 event label and confidence |
+| `sales_records` | Clean rows: date, product, normalised category, units, revenue, note, event label and its confidence |
 | `monthly_sales` | Monthly totals per dataset and scope ('' = all products, or a category) with the event intensities |
 | `trained_models` | Serialised model, parameters, metrics (incl. candidates and baseline), regressor profile |
 | `forecasts` / `forecast_points` | Forecast header (period, horizon, total, accuracy) and one row per month with bounds |
-| `app_settings` | Server-side settings (GPT-2 on/off, defaults) as key/value pairs |
+| `app_settings` | Server-side settings (GPT preprocessing on/off, defaults) as key/value pairs |
 
 Deleting a dataset cascades to its records, monthly series, models and forecasts. The SQLAlchemy models create the
 schema automatically. `backend/sql/schema.mysql.sql` is the same schema as hand-written DDL.
