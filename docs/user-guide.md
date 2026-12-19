@@ -89,6 +89,10 @@ sales are still stored and shown. If the month is in fact complete, add a row wi
 upload the file again. A file with one row per month is always taken as complete, so leave the current month out of it
 until the month is over.
 
+**A first month that starts partway through**, as in an export of "the last two years" made on the 17th, would look like
+a slump in sales too, so it is also left out of training and named in the upload's warnings. If nothing was sold before
+the first date in the file, add a row with 0 units dated on the 1st of that month and upload the file again.
+
 **Store notes** help the forecast. Short free-text remarks such as "Spring clearance -30%", "Out of stock, DC
 delayed" or "Black Friday weekend" are classified by GPT-2 as promotions, disruptions or holidays, and the model
 learns how much they move sales.
@@ -107,7 +111,7 @@ another one. Select a dataset to see what preprocessing found:
   similarity or column contents).
 - **Merged categories:** spelling variants that GPT-2 and the lexicon merged into one category.
 - **Store notes classified by GPT-2:** how many notes were promotions, disruptions, holidays or other, with examples.
-- **Warnings:** rows that were skipped and why, and a last month that looks unfinished.
+- **Warnings:** rows that were skipped and why, and a first or last month that looks unfinished.
 
 **Set as active** chooses the dataset used by the Train Model and Generate Forecast pages. **Delete** removes the
 dataset together with its models and forecasts.
@@ -125,7 +129,7 @@ dataset together with its models and forecasts.
 | Use GPT-2 event features | Adds the monthly promotion and disruption intensities from store notes as model inputs |
 
 **Train Model** back-tests every configuration on the held-back months, then retrains the best one on all data
-except an [unfinished last month](#preparing-your-csv).
+except an [unfinished first or last month](#preparing-your-csv).
 The results show:
 
 - **Accuracy** (100% − MAPE), **MAPE** (mean absolute percentage error), **MAE** and **RMSE** on the hold-out
@@ -200,6 +204,6 @@ where the logs are.
 | Footer shows **Service Offline** | Open Settings → **Restart service**. If it still fails, read `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs\backend-console.log`. |
 | Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
 | "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
-| "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished last month. Use more history or choose *All products*. |
+| "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |
 | About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded. Forecasts still work using keyword rules. Check `backend.log` for the reason. |
 | Anything else | Logs are in `%LOCALAPPDATA%\RetailSalesForecasting\logs` (desktop) and `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs` (service). |

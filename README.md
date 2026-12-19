@@ -98,7 +98,7 @@ docs/               Documentation and screenshots
 
 ## Quality
 
-- **Backend:** 180+ pytest tests covering CSV edge cases, GPT-2 preprocessing with the real model, Prophet training
+- **Backend:** 250+ pytest tests covering CSV edge cases, GPT-2 preprocessing with the real model, Prophet training
   and forecasting, the REST API, and MySQL as well as SQLite.
 - **Desktop:** 150+ xUnit tests for the API client, view models, chart, exports and settings. A XAML lint checks
   that every resource key exists in both themes, and an end-to-end test drives upload → train → 3/6/12-month

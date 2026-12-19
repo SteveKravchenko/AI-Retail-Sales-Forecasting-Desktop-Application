@@ -363,6 +363,83 @@ def test_too_little_history_mentions_the_month_left_out(client):
     assert "June 2024 is left out of training" in response.json()["detail"]
 
 
+def train_on(client, rows: list[str], **request) -> tuple[dict, dict]:
+    uploaded = upload(client, (HEADER + "".join(rows)).encode()).json()
+    model = client.post(
+        "/api/v1/models/train", json={"dataset_id": uploaded["id"], "engine": "seasonal_trend", **request}
+    ).json()
+    return uploaded, model
+
+
+@pytest.mark.parametrize(
+    "freq,start,left_out",
+    [
+        ("D", "2022-01-28", "January 2022 is left out of training because its sales start on 28 January"),
+        ("W-MON", "2022-01-24", "January 2022 is left out of training because its sales start on 24 January"),
+        ("D", "2022-01-01", None),
+        ("W-MON", "2022-01-03", None),
+        ("MS", "2022-01-01", None),
+        ("ME", "2022-01-31", None),
+    ],
+)
+def test_unfinished_first_month_is_left_out_of_training(client, freq, start, left_out):
+    rows = sales_csv(pd.date_range(start, "2024-12-31", freq=freq)).splitlines(keepends=True)
+    _, expected = train_on(client, [row for row in rows if row >= "2022-02"] if left_out else rows)
+
+    uploaded, model = train_on(client, rows)
+
+    assert model["training_start"] == ("2022-02-01" if left_out else "2022-01-01")
+    assert model["training_end"] == "2024-12-01" and model["training_months"] == (35 if left_out else 36)
+    assert model["metrics"] == expected["metrics"]
+    for warnings in (uploaded["warnings"], model["warnings"]):
+        about_it = [w for w in warnings if "left out of training" in w]
+        assert len(about_it) == (1 if left_out else 0)
+        assert all(left_out in w for w in about_it)
+    # the sales themselves are still stored and shown
+    assert uploaded["date_min"] == start
+
+
+def test_a_row_without_sales_marks_the_first_month_as_whole(client):
+    rows = sales_csv(pd.date_range("2023-01-10", "2024-12-31"))
+    uploaded, model = train_on(client, ["2023-01-01,0,Garden\n", rows])
+    assert uploaded["warnings"] == [] and model["training_start"] == "2023-01-01"
+
+
+def test_both_unfinished_months_are_left_out(client):
+    uploaded, model = train_on(client, [sales_csv(pd.date_range("2022-01-28", "2025-01-02"))])
+    assert model["training_start"] == "2022-02-01" and model["training_end"] == "2024-12-01"
+    assert model["training_months"] == 35
+    for warnings in (uploaded["warnings"], model["warnings"]):
+        assert [w.split(" because")[0] for w in warnings] == [
+            "January 2022 is left out of training",
+            "January 2025 is left out of training",
+        ]
+
+
+def test_unfinished_first_month_is_judged_for_the_whole_file_not_per_category(client):
+    garden = sales_csv(pd.date_range("2023-01-01", "2024-12-31"), "Garden")
+    toys = sales_csv(pd.date_range("2023-01-20", "2024-12-31"), "Toys")  # a new line, launched in a whole month
+    uploaded, model = train_on(client, [garden, toys], scope="Toys")
+    assert model["training_start"] == "2023-01-01"
+    assert not any("left out of training" in w for w in uploaded["warnings"] + model["warnings"])
+
+    earlier = sales_csv(pd.date_range("2022-12-27", "2022-12-31"), "Garden")
+    uploaded, toys_model = train_on(client, [earlier, garden, toys], scope="Toys")
+    _, garden_model = train_on(client, [earlier, garden, toys], scope="Garden")
+    assert toys_model["training_start"] == garden_model["training_start"] == "2023-01-01"
+    assert not any("left out of training" in w for w in toys_model["warnings"])  # nothing of Toys was left out
+    assert any("December 2022 is left out of training" in w for w in garden_model["warnings"])
+
+
+def test_too_little_history_mentions_the_first_month_left_out(client):
+    uploaded, _ = train_on(client, [sales_csv(pd.date_range("2024-01-25", "2024-06-30"))])
+    assert uploaded["month_count"] == 6
+    response = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"]})
+    assert response.status_code == 422
+    assert "At least 6 months" in response.json()["detail"]
+    assert "January 2024 is left out of training" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("horizon", [3, 6, 12])
 def test_generate_forecast(client, dataset, model, horizon):
     response = client.post(
