@@ -12,7 +12,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="Settings" Style="{StaticResource Text.PageTitle}" />
-                    <TextBlock Text="Appearance, forecasting defaults, GPT-2 preprocessing and the connection to the forecasting service and MySQL."
+                    <TextBlock Text="Appearance, forecasting defaults, the GPT model, the forecasting service and MySQL."
                                Style="{StaticResource Text.PageSubtitle}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
@@ -59,13 +59,108 @@
                             <ComboBox ItemsSource="{Binding HistoryLengths}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedHistory}" />
                         </StackPanel>
                     </Grid>
-                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding LlmEnabled}" Margin="0,20,0,0" AutomationProperties.AutomationId="SettingsGpt2">
+                </StackPanel>
+            </Border>
+
+            <!-- GPT preprocessing -->
+            <Border Style="{StaticResource Card}" Margin="0,20,0,0">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                        <controls:IconView Data="{StaticResource Icon.Sparkles}" Foreground="{DynamicResource Brush.Accent}" />
+                        <TextBlock Text="GPT preprocessing" Style="{StaticResource Text.CardTitle}" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding LlmEnabled}" AutomationProperties.AutomationId="SettingsGpt2">
                         <StackPanel>
-                            <TextBlock Text="GPT-2 preprocessing" FontWeight="Medium" />
-                            <TextBlock Text="Semantic column detection, category normalisation and store-note classification. When off, keyword rules are used."
+                            <TextBlock Text="Use GPT to read the sales file" FontWeight="Medium" />
+                            <TextBlock Text="Column detection, category clean-up and store-note classification. When off, keyword rules are used."
                                        Style="{StaticResource Text.Subtle}" FontSize="12" />
                         </StackPanel>
                     </CheckBox>
+                    <Grid Margin="0,18,0,0" IsEnabled="{Binding LlmEnabled}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="GPT model" Style="{StaticResource Text.Label}" />
+                            <ComboBox ItemsSource="{Binding GptProviders}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedGptProvider}"
+                                      AutomationProperties.AutomationId="SettingsGptProvider" AutomationProperties.Name="GPT model" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Style="{StaticResource Text.Subtle}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Bottom" Margin="0,0,0,4"
+                                   Text="GPT-2 ships with the app. Newer GPT models run at OpenAI, or as gpt-oss on this computer; if they cannot be reached, GPT-2 takes over." />
+                    </Grid>
+
+                    <!-- OpenAI -->
+                    <StackPanel Margin="0,16,0,0" Visibility="{Binding IsOpenAi, Converter={StaticResource BoolToVisibility}}" IsEnabled="{Binding LlmEnabled}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="OpenAI API key (stored encrypted for your Windows account)" Style="{StaticResource Text.Label}" />
+                                <PasswordBox controls:PasswordBoxAssist.BoundPassword="{Binding OpenAiApiKey, Mode=TwoWay}"
+                                             AutomationProperties.AutomationId="SettingsOpenAiKey" AutomationProperties.Name="OpenAI API key" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Model" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding OpenAiModel, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.AutomationId="SettingsOpenAiModel" AutomationProperties.Name="OpenAI model" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Text.Subtle}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Text="Store notes, category names and column headings are sent to OpenAI, which charges your account per use; sales figures are not sent." />
+                    </StackPanel>
+
+                    <!-- gpt-oss on this computer -->
+                    <StackPanel Margin="0,16,0,0" Visibility="{Binding IsLocalGpt, Converter={StaticResource BoolToVisibility}}" IsEnabled="{Binding LlmEnabled}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Server address" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding LocalGptServerUrl, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.AutomationId="SettingsLocalGptServer" AutomationProperties.Name="GPT server address" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Model" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding LocalGptModel, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.AutomationId="SettingsLocalGptModel" AutomationProperties.Name="Local GPT model" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Text.Subtle}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Text="Ollama: http://localhost:11434/v1 and gpt-oss:20b (run: ollama pull gpt-oss:20b). LM Studio: http://localhost:1234/v1 and openai/gpt-oss-20b. gpt-oss-20b needs about 16 GB of memory; nothing leaves this computer." />
+                    </StackPanel>
+
+                    <!-- Model list -->
+                    <StackPanel Margin="0,16,0,0" Visibility="{Binding UsesGptServer, Converter={StaticResource BoolToVisibility}}" IsEnabled="{Binding LlmEnabled}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource Button.Secondary}" Command="{Binding LoadGptModelsCommand}" VerticalAlignment="Top"
+                                    AutomationProperties.AutomationId="LoadGptModels">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:IconView Data="{StaticResource Icon.Refresh}" Width="16" Height="16" />
+                                    <TextBlock Text="Load models" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <ComboBox Grid.Column="2" ItemsSource="{Binding GptModels}" SelectedItem="{Binding SelectedGptModel}"
+                                      Visibility="{Binding GptModels.Count, Converter={StaticResource HasValueToVisibility}}"
+                                      AutomationProperties.AutomationId="SettingsGptModels" AutomationProperties.Name="Models the server offers" />
+                        </Grid>
+                        <TextBlock Text="{Binding GptModelsResult}" Margin="2,10,0,0" TextWrapping="Wrap" FontWeight="Medium"
+                                   Foreground="{Binding GptModelsOk, Converter={StaticResource NullableBoolToBrush}}"
+                                   Visibility="{Binding GptModelsResult, Converter={StaticResource HasValueToVisibility}}"
+                                   AutomationProperties.AutomationId="GptModelsResult" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

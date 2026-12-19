@@ -143,8 +143,10 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         };
         if (settings.OverrideDatabase)
         {
-            env["RSF_DATABASE_URL"] = settings.BuildDatabaseUrl(DecryptPassword(settings));
+            env["RSF_DATABASE_URL"] = settings.BuildDatabaseUrl(Decrypt(settings.DatabasePasswordProtected, "database password"));
         }
+
+        AddGptEnvironment(settings, env);
 
         var candidate = settings.BackendPath;
         if (string.IsNullOrWhiteSpace(candidate))
@@ -194,20 +196,46 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         return null;
     }
 
-    private string? DecryptPassword(AppSettings settings)
+    /// <summary>Tells the service which language model to preprocess with (RSF_LLM_PROVIDER and RSF_OPENAI_*).</summary>
+    private void AddGptEnvironment(AppSettings settings, Dictionary<string, string> env)
     {
-        if (string.IsNullOrEmpty(settings.DatabasePasswordProtected))
+        switch (settings.GptProvider)
+        {
+            case GptProvider.OpenAi:
+                env["RSF_LLM_PROVIDER"] = "openai";
+                env["RSF_OPENAI_BASE_URL"] = AppSettings.OpenAiBaseUrl;
+                env["RSF_OPENAI_MODEL"] = settings.OpenAiModel;
+                if (Decrypt(settings.OpenAiApiKeyProtected, "OpenAI API key") is { Length: > 0 } key)
+                {
+                    env["RSF_OPENAI_API_KEY"] = key;
+                }
+
+                break;
+            case GptProvider.LocalServer:
+                env["RSF_LLM_PROVIDER"] = "openai";
+                env["RSF_OPENAI_BASE_URL"] = settings.LocalGptServerUrl;
+                env["RSF_OPENAI_MODEL"] = settings.LocalGptModel;
+                break;
+            default:
+                env["RSF_LLM_PROVIDER"] = "gpt2";
+                break;
+        }
+    }
+
+    private string? Decrypt(string? protectedText, string what)
+    {
+        if (string.IsNullOrEmpty(protectedText))
         {
             return null;
         }
 
         try
         {
-            return _protector.Unprotect(settings.DatabasePasswordProtected);
+            return _protector.Unprotect(protectedText);
         }
         catch (Exception ex)
         {
-            AppLog.Warn($"Stored database password could not be decrypted: {ex.Message}");
+            AppLog.Warn($"Stored {what} could not be decrypted: {ex.Message}");
             return null;
         }
     }

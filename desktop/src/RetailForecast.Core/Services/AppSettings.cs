@@ -9,10 +9,31 @@ public enum AppTheme
     Dark,
 }
 
+/// <summary>The language model the forecasting service uses for preprocessing.</summary>
+public enum GptProvider
+{
+    /// <summary>The GPT-2 model bundled with the service; works offline.</summary>
+    Gpt2,
+
+    /// <summary>A current GPT model from OpenAI, through the OpenAI API (API key and internet).</summary>
+    OpenAi,
+
+    /// <summary>OpenAI's open-weight gpt-oss (or another model) served on this computer by Ollama or LM Studio.</summary>
+    LocalServer,
+}
+
 /// <summary>Per-user desktop settings stored as JSON in %APPDATA%\RetailSalesForecasting.</summary>
 public sealed class AppSettings
 {
     public const string DefaultApiUrl = "http://127.0.0.1:8000/";
+
+    public const string OpenAiBaseUrl = "https://api.openai.com/v1";
+
+    /// <summary>Ollama's OpenAI-compatible API; LM Studio uses http://localhost:1234/v1.</summary>
+    public const string DefaultLocalGptServer = "http://localhost:11434/v1";
+
+    /// <summary>OpenAI's open-weight model as Ollama names it.</summary>
+    public const string DefaultLocalGptModel = "gpt-oss:20b";
 
     public string ApiBaseUrl { get; set; } = DefaultApiUrl;
 
@@ -43,6 +64,19 @@ public sealed class AppSettings
 
     /// <summary>Password protected with DPAPI on Windows (see <see cref="ISecretProtector"/>).</summary>
     public string? DatabasePasswordProtected { get; set; }
+
+    /// <summary>Language model for preprocessing, passed to the service when the desktop starts it.</summary>
+    public GptProvider GptProvider { get; set; } = GptProvider.Gpt2;
+
+    /// <summary>OpenAI model id, chosen from the models the API key offers.</summary>
+    public string OpenAiModel { get; set; } = string.Empty;
+
+    /// <summary>OpenAI API key protected with DPAPI on Windows (see <see cref="ISecretProtector"/>).</summary>
+    public string? OpenAiApiKeyProtected { get; set; }
+
+    public string LocalGptServerUrl { get; set; } = DefaultLocalGptServer;
+
+    public string LocalGptModel { get; set; } = DefaultLocalGptModel;
 
     public int DefaultHorizonMonths { get; set; } = 3;
 

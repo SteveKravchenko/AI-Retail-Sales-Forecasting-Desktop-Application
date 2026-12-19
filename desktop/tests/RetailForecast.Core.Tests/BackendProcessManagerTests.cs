@@ -53,6 +53,47 @@ public class BackendProcessManagerTests
     }
 
     [Fact]
+    public void Gpt2_is_the_default_language_model()
+    {
+        var launch = Create(AppContext.BaseDirectory).ResolveLaunch(new AppSettings())!;
+
+        Assert.Equal("gpt2", launch.Environment["RSF_LLM_PROVIDER"]);
+        Assert.DoesNotContain(launch.Environment.Keys, k => k.StartsWith("RSF_OPENAI_", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OpenAi_choice_passes_the_model_and_the_decrypted_key()
+    {
+        var settings = new AppSettings { GptProvider = GptProvider.OpenAi, OpenAiModel = "gpt-test", OpenAiApiKeyProtected = "sk-test" };
+
+        var env = Create(AppContext.BaseDirectory).ResolveLaunch(settings)!.Environment;
+
+        Assert.Equal("openai", env["RSF_LLM_PROVIDER"]);
+        Assert.Equal("https://api.openai.com/v1", env["RSF_OPENAI_BASE_URL"]);
+        Assert.Equal("gpt-test", env["RSF_OPENAI_MODEL"]);
+        Assert.Equal("sk-test", env["RSF_OPENAI_API_KEY"]);
+    }
+
+    [Fact]
+    public void Local_gpt_oss_choice_passes_the_server_and_no_key()
+    {
+        var settings = new AppSettings
+        {
+            GptProvider = GptProvider.LocalServer,
+            LocalGptServerUrl = "http://localhost:1234/v1",
+            LocalGptModel = "openai/gpt-oss-20b",
+            OpenAiApiKeyProtected = "sk-not-for-local",
+        };
+
+        var env = Create(AppContext.BaseDirectory).ResolveLaunch(settings)!.Environment;
+
+        Assert.Equal("openai", env["RSF_LLM_PROVIDER"]);
+        Assert.Equal("http://localhost:1234/v1", env["RSF_OPENAI_BASE_URL"]);
+        Assert.Equal("openai/gpt-oss-20b", env["RSF_OPENAI_MODEL"]);
+        Assert.False(env.ContainsKey("RSF_OPENAI_API_KEY"));
+    }
+
+    [Fact]
     public void Database_override_is_passed_with_the_decrypted_password()
     {
         var manager = Create(AppContext.BaseDirectory);
@@ -125,6 +166,70 @@ public class BackendProcessManagerTests
     /// the backend requirements) and a MySQL server reachable with the backend's default/.env configuration
     /// (or RSF_TEST_MYSQL_URL).
     /// </summary>
+    /// <summary>
+    /// Starts the real service with "gpt-oss on this computer" chosen and checks the choice arrives (RSF_TEST_PYTHON).
+    /// With RSF_TEST_GPT_BASE_URL and RSF_TEST_GPT_MODEL the service reaches that GPT server; otherwise it is pointed
+    /// at an address where nothing listens and must say so while GPT-2 stands in.
+    /// </summary>
+    [SkippableFact]
+    public async Task Launches_the_real_backend_with_the_gpt_choice()
+    {
+        var python = Environment.GetEnvironmentVariable("RSF_TEST_PYTHON");
+        Skip.If(string.IsNullOrEmpty(python), "RSF_TEST_PYTHON is not set");
+        var gptUrl = Environment.GetEnvironmentVariable("RSF_TEST_GPT_BASE_URL");
+        var gptModel = Environment.GetEnvironmentVariable("RSF_TEST_GPT_MODEL");
+        var live = !string.IsNullOrEmpty(gptUrl) && !string.IsNullOrEmpty(gptModel);
+        using var dir = new TempDir();
+        var port = FreePort();
+        var api = new ForecastApiClient(new HttpClient(), new Uri($"http://127.0.0.1:{port}/"));
+        using var manager = new BackendProcessManager(api, new PassthroughSecretProtector(), AppContext.BaseDirectory)
+        {
+            DataDirectory = dir.File("data"),
+            StartupTimeout = TimeSpan.FromMinutes(3),
+        };
+        var settings = new AppSettings
+        {
+            ApiBaseUrl = $"http://127.0.0.1:{port}/",
+            PythonPath = python!,
+            GptProvider = GptProvider.LocalServer,
+            LocalGptServerUrl = live ? gptUrl!.TrimEnd('/') : $"http://127.0.0.1:{FreePort()}/v1",
+            LocalGptModel = live ? gptModel! : "gpt-oss:20b",
+        };
+
+        try
+        {
+            var result = await manager.EnsureRunningAsync(settings);
+            Assert.True(result.IsRunning, result.Message + Environment.NewLine + (File.Exists(manager.BackendLogFile) ? File.ReadAllText(manager.BackendLogFile) : string.Empty));
+
+            // The service checks the GPT server in the background after it starts.
+            var llm = (await api.GetHealthAsync()).Llm;
+            for (var i = 0; i < 120 && !llm.Loaded && llm.Error is null; i++)
+            {
+                await Task.Delay(500);
+                llm = (await api.GetHealthAsync()).Llm;
+            }
+
+            Assert.Equal("openai", llm.Provider);
+            Assert.Equal(settings.LocalGptModel, llm.Model);
+            Assert.Equal(new Uri(settings.LocalGptServerUrl).Authority, llm.Server);
+            if (live)
+            {
+                Assert.True(llm.Loaded, llm.Error);
+                Assert.Equal("gpt", llm.Engine);
+            }
+            else
+            {
+                Assert.False(llm.Loaded);
+                Assert.Contains("Cannot reach the GPT server", llm.Error);
+                Assert.Equal("gpt2", llm.Fallback);
+            }
+        }
+        finally
+        {
+            manager.Stop();
+        }
+    }
+
     [SkippableFact]
     public async Task Launches_the_real_backend()
     {

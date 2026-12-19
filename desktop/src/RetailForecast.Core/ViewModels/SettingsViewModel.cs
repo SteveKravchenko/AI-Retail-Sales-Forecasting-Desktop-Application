@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -7,7 +8,7 @@ using RetailForecast.Core.Utilities;
 
 namespace RetailForecast.Core.ViewModels;
 
-/// <summary>Settings page: appearance, forecasting defaults, GPT-2 preprocessing, backend and MySQL connection.</summary>
+/// <summary>Settings page: appearance, forecasting defaults, GPT preprocessing, backend and MySQL connection.</summary>
 public sealed partial class SettingsViewModel : PageViewModel
 {
     public static readonly IReadOnlyList<Option<AppTheme>> ThemeOptions =
@@ -31,9 +32,17 @@ public sealed partial class SettingsViewModel : PageViewModel
         new(36, "36 months"),
     ];
 
+    public static readonly IReadOnlyList<Option<GptProvider>> GptProviderOptions =
+    [
+        new(GptProvider.Gpt2, "GPT-2 · built in, works offline"),
+        new(GptProvider.OpenAi, "Latest GPT · OpenAI API (API key and internet)"),
+        new(GptProvider.LocalServer, "gpt-oss · on this computer (Ollama or LM Studio)"),
+    ];
+
     private readonly IThemeService _theme;
     private readonly IBackendManager _backend;
     private readonly ISecretProtector _protector;
+    private readonly IGptModelCatalog _gptCatalog;
     private readonly IShellService _shell;
 
     public SettingsViewModel(
@@ -41,6 +50,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         IThemeService theme,
         IBackendManager backend,
         ISecretProtector protector,
+        IGptModelCatalog gptCatalog,
         IShellService shell,
         StatusService status,
         IDialogService dialogs)
@@ -50,8 +60,10 @@ public sealed partial class SettingsViewModel : PageViewModel
         _theme = theme;
         _backend = backend;
         _protector = protector;
+        _gptCatalog = gptCatalog;
         _shell = shell;
         _selectedTheme = ThemeOptions[0];
+        _selectedGptProvider = GptProviderOptions[0];
         _selectedHorizon = ForecastOptions.HorizonOptions[0];
         _selectedInterval = IntervalOptions[0];
         _selectedHistory = HistoryOptions[1];
@@ -72,6 +84,8 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     public IReadOnlyList<Option<int>> HistoryLengths => HistoryOptions;
 
+    public IReadOnlyList<Option<GptProvider>> GptProviders => GptProviderOptions;
+
     // Appearance & forecasting defaults
     [ObservableProperty]
     private Option<AppTheme> _selectedTheme;
@@ -87,6 +101,41 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     [ObservableProperty]
     private bool _llmEnabled = true;
+
+    // GPT model
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOpenAi), nameof(IsLocalGpt), nameof(UsesGptServer))]
+    private Option<GptProvider> _selectedGptProvider;
+
+    [ObservableProperty]
+    private string _openAiApiKey = string.Empty;
+
+    [ObservableProperty]
+    private string _openAiModel = string.Empty;
+
+    [ObservableProperty]
+    private string _localGptServerUrl = AppSettings.DefaultLocalGptServer;
+
+    [ObservableProperty]
+    private string _localGptModel = AppSettings.DefaultLocalGptModel;
+
+    [ObservableProperty]
+    private string? _selectedGptModel;
+
+    [ObservableProperty]
+    private string _gptModelsResult = string.Empty;
+
+    [ObservableProperty]
+    private bool? _gptModelsOk;
+
+    /// <summary>Models the chosen server offers, filled by <see cref="LoadGptModelsCommand"/>.</summary>
+    public ObservableCollection<string> GptModels { get; } = [];
+
+    public bool IsOpenAi => SelectedGptProvider.Value == GptProvider.OpenAi;
+
+    public bool IsLocalGpt => SelectedGptProvider.Value == GptProvider.LocalServer;
+
+    public bool UsesGptServer => IsOpenAi || IsLocalGpt;
 
     // Forecasting service
     [ObservableProperty]
@@ -159,8 +208,38 @@ public sealed partial class SettingsViewModel : PageViewModel
         DatabasePort = s.DatabasePort.ToString(CultureInfo.InvariantCulture);
         DatabaseName = s.DatabaseName;
         DatabaseUser = s.DatabaseUser;
-        DatabasePassword = DecryptPassword(s.DatabasePasswordProtected);
+        DatabasePassword = Decrypt(s.DatabasePasswordProtected, "database password");
+        SelectedGptProvider = GptProviderOptions.FirstOrDefault(o => o.Value == s.GptProvider) ?? GptProviderOptions[0];
+        OpenAiApiKey = Decrypt(s.OpenAiApiKeyProtected, "OpenAI API key");
+        OpenAiModel = s.OpenAiModel;
+        LocalGptServerUrl = s.LocalGptServerUrl;
+        LocalGptModel = s.LocalGptModel;
         ApplyServer(Workspace.ServerSettings);
+    }
+
+    partial void OnSelectedGptProviderChanged(Option<GptProvider> value)
+    {
+        GptModels.Clear();
+        SelectedGptModel = null;
+        GptModelsResult = string.Empty;
+        GptModelsOk = null;
+    }
+
+    partial void OnSelectedGptModelChanged(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return;
+        }
+
+        if (IsOpenAi)
+        {
+            OpenAiModel = value;
+        }
+        else if (IsLocalGpt)
+        {
+            LocalGptModel = value;
+        }
     }
 
     private void ApplyServer(ServerSettings server)
@@ -193,6 +272,40 @@ public sealed partial class SettingsViewModel : PageViewModel
         if (!string.IsNullOrWhiteSpace(BackendPath) && !File.Exists(BackendPath.Trim()))
         {
             return $"The backend file '{BackendPath}' does not exist.";
+        }
+
+        return ValidateGpt(requireModel: true);
+    }
+
+    private string? ValidateGpt(bool requireModel)
+    {
+        if (IsOpenAi)
+        {
+            if (string.IsNullOrWhiteSpace(OpenAiApiKey))
+            {
+                return "Enter your OpenAI API key (platform.openai.com → API keys).";
+            }
+
+            if (requireModel && string.IsNullOrWhiteSpace(OpenAiModel))
+            {
+                return "Choose the GPT model: select Load models to see the ones your API key can use.";
+            }
+        }
+        else if (IsLocalGpt)
+        {
+            try
+            {
+                GptModelCatalog.NormalizeBaseUrl(LocalGptServerUrl);
+            }
+            catch (GptCatalogException ex)
+            {
+                return ex.Message;
+            }
+
+            if (requireModel && string.IsNullOrWhiteSpace(LocalGptModel))
+            {
+                return "Enter the model name, for example gpt-oss:20b in Ollama or openai/gpt-oss-20b in LM Studio.";
+            }
         }
 
         return null;
@@ -228,7 +341,7 @@ public sealed partial class SettingsViewModel : PageViewModel
             Status.Success("Settings saved");
         }
 
-        if (restartNeeded && Dialogs.Confirm("Restart forecasting service", "The connection settings changed. Restart the forecasting service now to apply them?"))
+        if (restartNeeded && Dialogs.Confirm("Restart forecasting service", "The connection or GPT settings changed. Restart the forecasting service now to apply them?"))
         {
             await RestartBackendAsync();
         }
@@ -238,6 +351,7 @@ public sealed partial class SettingsViewModel : PageViewModel
     internal bool ApplyLocal(AppSettings s)
     {
         var before = (s.ApiBaseUrl, s.BackendPath, s.PythonPath, s.OverrideDatabase, s.DatabaseHost, s.DatabasePort, s.DatabaseName, s.DatabaseUser, s.DatabasePasswordProtected);
+        var gptBefore = (s.GptProvider, s.OpenAiModel, s.OpenAiApiKeyProtected, s.LocalGptServerUrl, s.LocalGptModel);
         var url = ApiBaseUrl.Trim();
         s.ApiBaseUrl = url.EndsWith('/') ? url : url + "/";
         s.Theme = SelectedTheme.Value;
@@ -250,15 +364,95 @@ public sealed partial class SettingsViewModel : PageViewModel
         s.DatabasePort = int.Parse(DatabasePort, CultureInfo.InvariantCulture);
         s.DatabaseName = DatabaseName.Trim();
         s.DatabaseUser = DatabaseUser.Trim();
-        var oldPassword = DecryptPassword(before.DatabasePasswordProtected);
+        var oldPassword = Decrypt(before.DatabasePasswordProtected, "database password");
         if (DatabasePassword != oldPassword)
         {
             s.DatabasePasswordProtected = string.IsNullOrEmpty(DatabasePassword) ? null : _protector.Protect(DatabasePassword);
         }
 
+        s.GptProvider = SelectedGptProvider.Value;
+        s.OpenAiModel = OpenAiModel.Trim();
+        var key = OpenAiApiKey.Trim();
+        if (key != Decrypt(gptBefore.OpenAiApiKeyProtected, "OpenAI API key"))
+        {
+            s.OpenAiApiKeyProtected = string.IsNullOrEmpty(key) ? null : _protector.Protect(key);
+        }
+
+        var server = LocalGptServerUrl.Trim();
+        s.LocalGptServerUrl = string.IsNullOrEmpty(server) ? AppSettings.DefaultLocalGptServer : server.TrimEnd('/');
+        s.LocalGptModel = LocalGptModel.Trim();
+
         var after = (s.ApiBaseUrl, s.BackendPath, s.PythonPath, s.OverrideDatabase, s.DatabaseHost, s.DatabasePort, s.DatabaseName, s.DatabaseUser, s.DatabasePasswordProtected);
+        var gptAfter = (s.GptProvider, s.OpenAiModel, s.OpenAiApiKeyProtected, s.LocalGptServerUrl, s.LocalGptModel);
         Workspace.Api.BaseAddress = new Uri(s.ApiBaseUrl);
-        return before != after;
+        return before != after || gptBefore != gptAfter;
+    }
+
+    [RelayCommand]
+    private async Task LoadGptModelsAsync()
+    {
+        if (!UsesGptServer)
+        {
+            return;
+        }
+
+        if (ValidateGpt(requireModel: false) is { } error)
+        {
+            GptModelsOk = false;
+            GptModelsResult = error;
+            return;
+        }
+
+        var openAi = IsOpenAi;
+        var baseUrl = openAi ? AppSettings.OpenAiBaseUrl : LocalGptServerUrl;
+        var current = openAi ? OpenAiModel.Trim() : LocalGptModel.Trim();
+        GptModelsOk = null;
+        GptModelsResult = "Asking the server for its models…";
+        using (Status.BeginBusy("Loading GPT models…"))
+        {
+            try
+            {
+                var models = await _gptCatalog.ListModelsAsync(baseUrl, openAi ? OpenAiApiKey : null);
+                GptModels.Clear();
+                foreach (var model in models)
+                {
+                    GptModels.Add(model);
+                }
+
+                var server = new Uri(GptModelCatalog.NormalizeBaseUrl(baseUrl)).Authority;
+                if (models.Count == 0)
+                {
+                    GptModelsOk = false;
+                    GptModelsResult = openAi
+                        ? $"{server} lists no GPT chat models for this key."
+                        : $"{server} has no models yet. In Ollama run: ollama pull gpt-oss:20b";
+                    return;
+                }
+
+                GptModelsOk = true;
+                var order = openAi ? "newest first" : "gpt-oss first";
+                GptModelsResult = $"{server} offers {models.Count} model{(models.Count == 1 ? string.Empty : "s")} ({order}).";
+                if (string.IsNullOrEmpty(current))
+                {
+                    SelectedGptModel = models[0];
+                }
+                else if (models.Contains(current))
+                {
+                    SelectedGptModel = current;
+                }
+                else
+                {
+                    GptModelsOk = false;
+                    GptModelsResult += $" '{current}' is not one of them: pick one from the list.";
+                }
+            }
+            catch (GptCatalogException ex)
+            {
+                GptModels.Clear();
+                GptModelsOk = false;
+                GptModelsResult = ex.Message;
+            }
+        }
     }
 
     [RelayCommand]
@@ -301,7 +495,11 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     internal static string LlmLabel(LlmStatus llm) => llm switch
     {
-        { Enabled: false } => "GPT-2 switched off (keyword rules)",
+        { Enabled: false } => "GPT switched off (keyword rules)",
+        { Engine: "gpt", Loaded: true } => $"GPT model {llm.Model} at {llm.Server} ready",
+        { Engine: "gpt" } => $"GPT model {llm.Model} at {llm.Server} (checked on first use)",
+        { UsesGptServer: true } =>
+            $"{(llm.Engine == "gpt2" ? "GPT-2" : "keyword rules")} until the GPT model {llm.Model ?? "(none chosen)"} at {llm.Server} answers: {llm.Error ?? "not reachable"}",
         { Engine: "gpt2", Loaded: true } => $"GPT-2 ({llm.Model}) loaded",
         { Engine: "gpt2" } => $"GPT-2 ({llm.Model}) loads on first use",
         _ => $"keyword rules ({llm.Error ?? "GPT-2 unavailable"})",
@@ -371,10 +569,15 @@ public sealed partial class SettingsViewModel : PageViewModel
         DatabaseName = defaults.DatabaseName;
         DatabaseUser = defaults.DatabaseUser;
         DatabasePassword = string.Empty;
+        SelectedGptProvider = GptProviderOptions[0];
+        OpenAiApiKey = string.Empty;
+        OpenAiModel = defaults.OpenAiModel;
+        LocalGptServerUrl = defaults.LocalGptServerUrl;
+        LocalGptModel = defaults.LocalGptModel;
         Status.Info("Defaults restored — select Save to apply them.");
     }
 
-    private string DecryptPassword(string? protectedText)
+    private string Decrypt(string? protectedText, string what)
     {
         if (string.IsNullOrEmpty(protectedText))
         {
@@ -387,7 +590,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         }
         catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
         {
-            AppLog.Warn($"Stored database password could not be decrypted: {ex.Message}");
+            AppLog.Warn($"Stored {what} could not be decrypted: {ex.Message}");
             return string.Empty;
         }
     }
