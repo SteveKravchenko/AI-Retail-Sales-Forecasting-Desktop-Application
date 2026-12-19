@@ -112,7 +112,7 @@ why and uses the lexicon alone, so uploads never fail because of GPT-2.
 
 ```mermaid
 flowchart LR
-    S["Monthly series<br/>(gaps filled with 0,<br/>unfinished last month left out)"] --> H["Split: train / hold-out<br/>(last ≤ 6 months)"]
+    S["Monthly series<br/>(gaps filled with 0,<br/>unfinished first and last<br/>months left out)"] --> H["Split: train / hold-out<br/>(last ≤ 6 months)"]
     H --> C1["additive"]
     H --> C2["multiplicative"]
     H --> C3["additive + GPT-2 regressors"]
@@ -126,6 +126,10 @@ flowchart LR
   out of training and back-testing when another sale was due before the month ended and its sales stop earlier in the
   month than usual. The dates of the whole file decide, not those of one category, and files with one date per month are
   never affected.
+- Exports such as "the last two years" often start mid-month too. `find_unfinished_first_month` is the mirror image: it
+  compares the first month with the six after it and leaves it out when an earlier sale was due after the month began
+  and its sales start later in the month than usual. When those six months usually have a single date, each row is a
+  month's total, so the first month is kept whatever day it is dated.
 - Each candidate is a Prophet model with yearly seasonality (fewer Fourier terms, or none, for short histories), no
   weekly or daily seasonality, and changepoint prior 0.05. With GPT-2 features on, the
   two intensities are added as extra regressors.

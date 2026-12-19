@@ -157,7 +157,8 @@ Returns `201`:
 ```
 
 A last month whose sales stop well before it ends is left out: `training_end` is then the month before, and `warnings`
-says which month was left out and why. The same text is in the dataset's `warnings`.
+says which month was left out and why. Likewise, a first month whose sales start well after it begins is left out, and
+`training_start` is then the month after. The same text is in the dataset's `warnings`.
 
 `422` when the dataset or category has fewer than 6 months of history, not counting a month that was left out.
 

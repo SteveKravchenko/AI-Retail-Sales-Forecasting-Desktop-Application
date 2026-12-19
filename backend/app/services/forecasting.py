@@ -123,6 +123,31 @@ class UnfinishedMonth:
         )
 
 
+@dataclass(frozen=True)
+class UnfinishedFirstMonth:
+    """The first month of a sales file when its sales start well after the month begins."""
+
+    month: pd.Timestamp
+    first_sale: pd.Timestamp
+    next_month: pd.Timestamp  # the first month after it that has sales
+
+    def __str__(self) -> str:
+        return (
+            f"{self.month:%B %Y} is left out of training because its sales start on {self.first_sale.day} "
+            f"{self.first_sale:%B}, so the file seems to begin partway through the month. If nothing was sold before "
+            f"that day, add a row with 0 units dated 1 {self.month:%B %Y} and upload the file again."
+        )
+
+
+def _sale_days(sale_dates: Iterable[date]) -> pd.Series:
+    return pd.Series(pd.to_datetime(pd.Series(list(sale_dates), dtype=object)).dt.normalize().unique()).sort_values()
+
+
+def _longest_usual_gap(days: pd.Series) -> int:
+    """The second longest gap in days, so that a single closure does not count as the normal rhythm."""
+    return int(days.diff().dropna().dt.days.nlargest(2).iloc[-1])
+
+
 def find_unfinished_month(sale_dates: Iterable[date]) -> UnfinishedMonth | None:
     """Tell whether the last month still had sales to come when the file was exported.
 
@@ -132,20 +157,46 @@ def find_unfinished_month(sale_dates: Iterable[date]) -> UnfinishedMonth | None:
     * the next sale was due before the month ended, with three days of grace for closing days
     * its sales stop earlier in the month than they usually do, which keeps files with one date per month
     """
-    days = pd.Series(pd.to_datetime(pd.Series(list(sale_dates), dtype=object)).dt.normalize().unique()).sort_values()
+    days = _sale_days(sale_dates)
     months = days.dt.to_period("M")
     recent = months.unique()[-7:]
     if len(recent) < 2:
         return None
     days = days[months >= recent[0]]
     last_sale = days.iloc[-1]
-    # The second longest gap, so that a single closure does not count as the normal rhythm.
-    longest_usual_gap = int(days.diff().dropna().dt.days.nlargest(2).iloc[-1])
     usual_last_day = float(days.groupby(months).max().iloc[:-1].dt.day.median())
     days_left = last_sale.days_in_month - last_sale.day
-    if days_left <= max(3, longest_usual_gap - 1) or last_sale.day >= usual_last_day:
+    if days_left <= max(3, _longest_usual_gap(days) - 1) or last_sale.day >= usual_last_day:
         return None
     return UnfinishedMonth(month_start(last_sale), last_sale, recent[-2].to_timestamp())
+
+
+def find_unfinished_first_month(sale_dates: Iterable[date]) -> UnfinishedFirstMonth | None:
+    """Tell whether the file starts partway through its first month, as exports such as "the last two years" do.
+
+    The mirror image of ``find_unfinished_month``: the first month is compared with the six after it, and is
+    unfinished when both are true:
+
+    * an earlier sale was due after the month began, with three days of grace for closing days
+    * its sales start later in the month than they usually do
+
+    When the months after it usually have a single date, each row holds a month's sales, whatever its day, so the first
+    month is whole.
+    """
+    days = _sale_days(sale_dates)
+    months = days.dt.to_period("M")
+    early = months.unique()[:7]
+    if len(early) < 2:
+        return None
+    days = days[months <= early[-1]]
+    if days.groupby(months).size().iloc[1:].median() <= 1:
+        return None
+    first_sale = days.iloc[0]
+    usual_first_day = float(days.groupby(months).min().iloc[1:].dt.day.median())
+    days_before = first_sale.day - 1
+    if days_before <= max(3, _longest_usual_gap(days) - 1) or first_sale.day <= usual_first_day:
+        return None
+    return UnfinishedFirstMonth(month_start(first_sale), first_sale, early[1].to_timestamp())
 
 
 def compute_metrics(actual: np.ndarray, predicted: np.ndarray) -> dict:

@@ -340,7 +340,7 @@
     },
     {
       "id": "T018",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): keep an unfinished first month out of training",
       "area": "forecasting",
       "priority": 1,
@@ -359,7 +359,8 @@
       ],
       "dependsOn": [
         "T003"
-      ]
+      ],
+      "doneOn": "2026-12-18"
     },
     {
       "id": "T019",
@@ -402,6 +403,27 @@
         "desktop/src/RetailForecast.Desktop/Views/TrainModelView.xaml"
       ],
       "dependsOn": []
+    },
+    {
+      "id": "T021",
+      "status": "todo",
+      "title": "fix(forecast): never take a one-row-per-month file for an unfinished last month",
+      "area": "forecasting",
+      "priority": 2,
+      "risk": "medium",
+      "why": "Files with one row per month holding the month's total are dropped from training when the rows are dated on varying days. A 36-month file whose last rows are dated 27 Jun, 20 Jul, 10 Aug, 3 Sep, 19 Oct, 18 Nov and 1 Dec has December left out as 'unfinished', so the newest month is lost and the buyer is told to add a row they do not need. Confirmed by simulation: 3 of 1000 such 36-month files, and 166 of 7000 shorter cut-offs, lose their last month. The first-month check (T018) already treats months that usually have a single date as whole.",
+      "accept": [
+        "When the months before it usually have a single sale date, the last month is never left out, whatever day it is dated",
+        "The simulation of one random date per month raises no warning for any cut-off",
+        "Daily and weekly files that stop mid-month are still caught, as in the existing tests"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py"
+      ],
+      "dependsOn": [
+        "T018"
+      ]
     }
   ]
 }

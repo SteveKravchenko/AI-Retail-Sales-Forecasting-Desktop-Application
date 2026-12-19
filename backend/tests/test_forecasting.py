@@ -10,6 +10,7 @@ from app.services.forecasting import (
     TrainingOptions,
     complete_monthly,
     compute_metrics,
+    find_unfinished_first_month,
     find_unfinished_month,
     predict,
     regressor_profile,
@@ -111,6 +112,75 @@ def test_unfinished_month_explains_itself():
     text = str(find_unfinished_month(days("2023-01-01", "2024-02-02")))
     assert "February 2024 is left out of training because its sales stop on 2 February" in text
     assert "0 units dated 29 February 2024" in text
+
+
+@pytest.mark.parametrize(
+    "sale_dates,month,first_sale,next_month",
+    [
+        (days("2024-01-28", "2025-01-31"), "2024-01-01", "2024-01-28", "2024-02-01"),
+        (days("2024-01-05", "2025-01-31"), "2024-01-01", "2024-01-05", "2024-02-01"),
+        (days("2024-01-15", "2025-01-31", "B"), "2024-01-01", "2024-01-15", "2024-02-01"),
+        # weekly: the Monday before 15 January also belongs to January, so a week is missing
+        (days("2024-01-15", "2025-01-31", "W-MON"), "2024-01-01", "2024-01-15", "2024-02-01"),
+        (days("2024-01-29", "2025-01-31", "W-MON"), "2024-01-01", "2024-01-29", "2024-02-01"),
+        # nothing was sold in February and March, so April is the first month that is known to be whole
+        ([pd.Timestamp("2024-01-20"), *days("2024-04-01", "2025-01-31")], "2024-01-01", "2024-01-20", "2024-04-01"),
+        # sold on the second half of every month only
+        ([d for d in days("2024-01-25", "2025-01-31") if d.day >= 16], "2024-01-01", "2024-01-25", "2024-02-01"),
+    ],
+)
+def test_unfinished_first_month_is_found(sale_dates, month, first_sale, next_month):
+    found = find_unfinished_first_month(sale_dates)
+    assert found is not None
+    assert (found.month, found.first_sale, found.next_month) == tuple(
+        pd.Timestamp(value) for value in (month, first_sale, next_month)
+    )
+
+
+@pytest.mark.parametrize(
+    "sale_dates",
+    [
+        days("2024-01-01", "2024-12-31"),
+        days("2024-01-04", "2024-12-31"),  # the first days of the month without a sale
+        days("2024-06-03", "2024-12-31", "B"),  # closed at the weekend, and June starts on a Saturday
+        days("2022-01-01", "2025-01-01", "MS"),
+        days("2022-01-31", "2025-01-31", "ME"),
+        days("2022-01-31", "2022-02-28", "ME"),  # January is longer than the February that follows it
+        [d + pd.Timedelta(days=14) for d in days("2022-01-01", "2025-01-01", "MS")],
+        days("2024-01-01", "2024-12-15", "SMS"),
+        days("2024-01-15", "2024-12-31", "SMS"),  # twice a month: a row dated the 15th may hold the first half
+        [d for d in days("2024-01-16", "2024-12-31") if d.day >= 16],
+        # one line per month, dated on its last day, until the summer, and daily since then
+        [*days("2023-01-31", "2023-06-30", "ME"), *days("2023-07-01", "2024-01-31")],
+        days("2025-01-15", "2025-01-20"),  # a single month has nothing to be compared with
+        [],
+    ],
+)
+def test_whole_first_month_is_kept(sale_dates):
+    assert find_unfinished_first_month(sale_dates) is None
+
+
+@pytest.mark.parametrize("weekday", ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"])
+def test_weekly_data_starts_unfinished_only_when_an_earlier_week_fits(weekday):
+    weeks = days("2023-01-01", "2025-12-31", f"W-{weekday}")
+    for count in range(1, len(weeks) - 26):
+        week_missing = weeks[count - 1].month == weeks[count].month
+        assert (find_unfinished_first_month(weeks[count:]) is not None) == week_missing, weeks[count]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_one_date_per_month_on_any_day_is_a_whole_first_month(seed):
+    rng = np.random.default_rng(seed)
+    months = pd.date_range("2022-01-01", "2024-12-01", freq="MS")
+    dates = [m + pd.Timedelta(days=int(rng.integers(0, m.days_in_month))) for m in months]
+    for start in range(len(dates) - 1):
+        assert find_unfinished_first_month(dates[start:]) is None, dates[start:][:7]
+
+
+def test_unfinished_first_month_explains_itself():
+    text = str(find_unfinished_first_month(days("2024-02-10", "2025-01-31")))
+    assert "February 2024 is left out of training because its sales start on 10 February" in text
+    assert "0 units dated 1 February 2024" in text
 
 
 def test_regressor_profile_uses_calendar_months_and_zero_disruption():

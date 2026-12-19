@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
 - An unfinished last month no longer distorts the forecast. When a file is exported mid-month, that month is left out of
   training and back-testing, and the upload and training warnings name it. On the sample data cut off at 12 December, the
   hold-out error falls from 26% to 3.5%.
+- A file that starts partway through its first month, such as an export of "the last two years" made on the 17th, no
+  longer drags the forecast down. That month is left out of training and back-testing in the same way, and the warnings
+  name it. For daily sales starting on 28 January, the next January forecast was 13% too low and is now within 1% of
+  the one from a file that starts on 1 January. Files with one row per month are not affected, whatever day the rows
+  are dated.
 - Files with European numbers no longer shrink thousands to decimals: `1.250` in a German file is 1250 units, not 1.25.
   Each number column is read one way throughout, decided by its other values, the delimiter and the date style. When
   nothing settles it, the upload says how the numbers were read. `0,750` is now 0.75 instead of 750, and `1.234.567`

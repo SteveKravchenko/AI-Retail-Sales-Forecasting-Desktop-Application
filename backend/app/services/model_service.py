@@ -51,8 +51,13 @@ def train_model(
     get_dataset(session, request.dataset_id)
     history = load_history(session, request.dataset_id, request.scope)
     warnings: list[str] = []
-    # Judged on the whole file: a category that sells rarely says little about when the file was exported.
-    unfinished = forecasting.find_unfinished_month(sale_dates(session, request.dataset_id))
+    # Judged on the whole file: a category that sells rarely, or started later, says little about the export's dates.
+    dates = sale_dates(session, request.dataset_id)
+    unfinished_first = forecasting.find_unfinished_first_month(dates)
+    if unfinished_first is not None and history["ds"].min() <= unfinished_first.month:
+        history = history[history["ds"] >= unfinished_first.next_month]
+        warnings.append(str(unfinished_first))
+    unfinished = forecasting.find_unfinished_month(dates)
     if unfinished is not None and history["ds"].max() >= unfinished.month:
         history = history[history["ds"] <= unfinished.previous_month]
         warnings.append(str(unfinished))
