@@ -95,6 +95,28 @@ def test_number_parsing_uses_the_column_style_only_when_the_value_is_ambiguous(r
     assert _parse_number(raw, decimal) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    "raw", ["inf", "Infinity", "-inf", "-Infinity", "+inf", "nan", "NaN", "1e400", "-1e400", "2e18", "(1e19)"]
+)
+def test_infinite_and_impossible_numbers_count_as_missing(raw):
+    assert pd.isna(_parse_number(raw))
+
+
+@pytest.mark.parametrize("raw,expected", [("1e18", 1e18), ("1.5e3", 1500.0), ("-2E2", -200.0)])
+def test_numbers_in_scientific_notation_are_read(raw, expected):
+    assert _parse_number(raw) == pytest.approx(expected)
+
+
+def test_rows_with_infinite_units_are_skipped_with_the_usual_warning():
+    good = "".join(f"2024-01-{day:02d},10,20\n" for day in range(1, 11))
+    data = f"Date,Units,Revenue\n{good}2024-01-11,inf,30\n2024-01-12,1e400,40\n2024-01-13,5,Infinity\n".encode()
+    parsed = parse_sales_csv(data)
+    assert parsed.frame["units"].tolist() == [10.0] * 10 + [5.0]
+    assert parsed.frame["revenue"].iloc[0] == 20.0 and pd.isna(parsed.frame["revenue"].iloc[-1])
+    assert parsed.rejected_rows == 2
+    assert "2 row(s) skipped because units were missing, not numeric or impossibly large." in parsed.warnings
+
+
 def test_german_file_reads_dots_as_thousands():
     data = b"Datum;Menge;Umsatz\n01.01.2024;1.250;2.500,00\n02.01.2024;980;1.960,00\n"
     parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge", "revenue": "Umsatz"})

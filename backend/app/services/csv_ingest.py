@@ -18,6 +18,7 @@ import csv
 import difflib
 import io
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -389,6 +390,9 @@ _CURRENCY_RE = re.compile(r"[\s$€£¥₹₽]|usd|eur|gbp", re.IGNORECASE)
 _MISSING = {"na", "n/a", "nan", "null", "none", "-", "--"}
 _EITHER = "either"  # 1.250 or 1,250: a decimal mark or a thousands separator
 _INVALID = "invalid"  # 31.01.2024: a repeated mark that does not group thousands
+# A billion billion: more than any real count of units or sum of money, and small enough that the totals of a whole
+# file still fit the database's FLOAT columns (about 3.4e38 in MySQL).
+LARGEST_NUMBER = 1e18
 
 
 def _clean_number(raw: object) -> tuple[str, bool] | None:
@@ -438,7 +442,10 @@ def _decimal_mark(value: str) -> str | None:
 
 
 def _parse_number(raw: str, decimal: str = ".") -> float:
-    """Read one number. *decimal* is the column's decimal mark, used only when the value could be read either way."""
+    """Read one number. *decimal* is the column's decimal mark, used only when the value could be read either way.
+
+    Infinite values such as ``inf`` or ``1e400``, and numbers larger than ``LARGEST_NUMBER``, count as missing.
+    """
     cleaned = _clean_number(raw)
     if cleaned is None:
         return np.nan
@@ -453,6 +460,8 @@ def _parse_number(raw: str, decimal: str = ".") -> float:
     try:
         number = float(value)
     except ValueError:
+        return np.nan
+    if not math.isfinite(number) or abs(number) > LARGEST_NUMBER:
         return np.nan
     return -abs(number) if negative else number
 
@@ -809,7 +818,8 @@ def parse_sales_csv(
         warnings.append(f"{int(bad_date.sum())} row(s) skipped because the date could not be parsed.")
     if (bad_units & ~bad_date).any():
         warnings.append(
-            f"{int((bad_units & ~bad_date).sum())} row(s) skipped because units were missing or not numeric."
+            f"{int((bad_units & ~bad_date).sum())} row(s) skipped because units were missing, not numeric or "
+            "impossibly large."
         )
     clean = clean.loc[~(bad_date | bad_units)].copy()
     negative = int((clean["units"] < 0).sum())

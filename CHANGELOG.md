@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   name it. For daily sales starting on 28 January, the next January forecast was 13% too low and is now within 1% of
   the one from a file that starts on 1 January. Files with one row per month are not affected, whatever day the rows
   are dated.
+- Quantities such as `inf`, `Infinity` or `1e400` no longer get into a dataset. They left its total units empty, were
+  trained on, made the upload fail when a file held both `inf` and `-inf`, and would not fit the MySQL database. Like
+  numbers above a billion billion, they now count as missing: the row is skipped with the usual warning, or its revenue
+  is left empty.
 - Files with European numbers no longer shrink thousands to decimals: `1.250` in a German file is 1250 units, not 1.25.
   Each number column is read one way throughout, decided by its other values, the delimiter and the date style. When
   nothing settles it, the upload says how the numbers were read. `0,750` is now 0.75 instead of 750, and `1.234.567`
