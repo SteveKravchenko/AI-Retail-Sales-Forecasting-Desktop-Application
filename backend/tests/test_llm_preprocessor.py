@@ -112,6 +112,28 @@ def test_semantic_engine_with_encoder(hashing_preprocessor):
     assert status["enabled"] and status["loaded"] and status["error"] is None
 
 
+def test_status_answers_while_the_model_is_loading():
+    import threading
+
+    release = threading.Event()
+
+    class SlowEncoder(HashingEncoder):
+        def encode(self, texts):
+            release.wait(10)
+            return super().encode(texts)
+
+    pre = LlmPreprocessor(SlowEncoder(), enabled=True)
+    warmup = threading.Thread(target=pre.warmup)
+    warmup.start()
+    try:
+        status = pre.status()  # must not wait for the warm-up
+        assert (status["engine"], status["loaded"], status["error"]) == ("gpt2", False, None)
+    finally:
+        release.set()
+        warmup.join()
+    assert pre.status()["loaded"]
+
+
 def test_encoder_failure_falls_back_to_lexicon():
     pre = LlmPreprocessor(FailingEncoder(), enabled=True)
     assert pre.engine_name == "lexicon"

@@ -371,10 +371,16 @@ class LlmPreprocessor:
         return None
 
     def status(self) -> dict:
+        """Describe the engine without loading it.
+
+        ``engine_name`` loads GPT-2 to answer, and waits while the warm-up thread is loading it, which made health
+        checks take seconds at start-up. ``engine`` here is the engine uploads will use: GPT-2 unless it is switched
+        off or failed to load.
+        """
         encoder = self._encoder
         return {
             "enabled": self.enabled,
-            "engine": self.engine_name if self.enabled else "lexicon",
+            "engine": "gpt2" if self.enabled and self.load_error is None else "lexicon",
             "provider": "gpt2" if encoder is not None else None,
             "model": getattr(encoder, "model_name_or_path", getattr(encoder, "name", None)),
             "loaded": self.model_loaded,
