@@ -154,3 +154,21 @@ def test_gpt2_category_normalisation(gpt2_preprocessor):
     assert mapping["ELEC."] == "Electronics"
     assert mapping["Beauty"] == "Health & Beauty"
     assert mapping["Grocery"] == "Grocery"
+
+
+def test_category_judge_is_asked_only_about_pairs_the_string_rules_leave_open():
+    asked: list[tuple[str, str]] = []
+
+    class SynonymJudge(LlmPreprocessor):
+        def _category_judge(self, keys):
+            def judge(a, b, ratio):
+                asked.append(tuple(sorted((a, b))))
+                return {a, b} == {"apparel", "clothing"}
+
+            return judge
+
+    values = ["Clothing"] * 40 + ["Apparel"] * 10 + ["Electronics"] * 30 + ["ELEC."] * 2
+    result = SynonymJudge(None, enabled=False).normalize_categories(values)
+    assert result.mapping["Apparel"] == "Clothing"
+    assert result.mapping["ELEC."] == "Electronics"
+    assert ("elec", "electronic") not in asked  # merged by the abbreviation rule first

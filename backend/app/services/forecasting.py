@@ -5,8 +5,8 @@ linear trend + month-of-year model used automatically when Prophet is not
 installed or cannot fit the series, so the desktop application never ends up
 without a forecast.
 
-Both engines accept optional *extra regressors* produced by the GPT-2
-preprocessing step:
+Both engines accept optional *extra regressors* produced by the language-model
+preprocessing step (GPT-2 by default):
 
 ``promo_intensity``      share of the month's sales records flagged as promotions
 ``disruption_intensity`` share flagged as stock-outs / closures / outages
@@ -443,11 +443,11 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     """Train a model on a monthly series with columns ``ds``, ``y`` and optional regressors.
 
     Model selection: every candidate configuration (seasonality mode x with /
-    without GPT-2 event regressors) is back-tested on the same hold-out window
-    and the most accurate one is refitted on the full history. The reported
-    metrics are those of the selected configuration; ``baseline`` holds the
-    best configuration *without* GPT-2 features so the benefit of the LLM
-    preprocessing is always visible.
+    without the event regressors from store notes) is back-tested on the same
+    hold-out window and the most accurate one is refitted on the full history.
+    The reported metrics are those of the selected configuration; ``baseline``
+    holds the best configuration *without* event features so the benefit of
+    the LLM preprocessing is always visible.
     """
     started = time.perf_counter()
     if history.empty:
@@ -501,8 +501,8 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
                 metrics["llm_improvement_pct"] = round((_error(base) - _error(llm_best)) / _error(base) * 100, 2)
             if not chosen_llm:
                 warnings.append(
-                    "GPT-2 event features did not improve hold-out accuracy for this series, so the final model uses "
-                    "sales history only."
+                    "Event features from store notes did not improve hold-out accuracy for this series, so the final "
+                    "model uses sales history only."
                 )
     else:  # pragma: no cover - only for very short series
         warnings.append("Series too short for a hold-out evaluation; metrics are unavailable.")
