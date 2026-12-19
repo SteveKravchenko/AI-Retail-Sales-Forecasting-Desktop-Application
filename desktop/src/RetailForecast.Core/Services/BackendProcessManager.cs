@@ -57,6 +57,9 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
 
     public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>How long a crashed service's output may take to reach the log before the crash is reported.</summary>
+    public TimeSpan OutputDrainTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     public string DataDirectory { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RetailSalesForecasting",
@@ -99,9 +102,10 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
-            if (_process is { HasExited: true })
+            if (_process is { HasExited: true } exited)
             {
-                var code = _process.ExitCode;
+                await DrainOutputAsync(exited, OutputDrainTimeout, ct).ConfigureAwait(false);
+                var code = exited.ExitCode;
                 _process = null;
                 return new BackendStartResult(
                     BackendState.Failed,
@@ -237,6 +241,26 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         {
             AppLog.Warn($"Stored {what} could not be decrypted: {ex.Message}");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Waits until the last output of an exited service is in the log. <see cref="Process.HasExited"/> turns true
+    /// before the output readers deliver the final lines, which hold the reason for a crash, so without this wait
+    /// the log the user is pointed to can lack them. A child process that keeps the output open cannot hold up
+    /// the report for longer than <paramref name="limit"/>.
+    /// </summary>
+    private static async Task DrainOutputAsync(Process process, TimeSpan limit, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(limit);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            AppLog.Warn($"The forecasting service exited, but its output did not close within {limit.TotalSeconds:0.#} s.");
         }
     }
 

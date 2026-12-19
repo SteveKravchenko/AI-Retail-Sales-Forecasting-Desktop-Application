@@ -36,6 +36,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When the forecasting service crashes at start-up, its log now always holds the error that explains the crash. The
+  app reported the crash as soon as the process ended, before the last lines reached the log. About 1 in 50 crashes
+  lost them, and with them the reason.
 - Health checks answer at once while GPT-2 is loading. They used to wait for the load, about 4.5 seconds at start-up,
   longer than the desktop app's 3-second timeout.
 - Monthly files with day-first dates such as `01/02/2024` for 1 February no longer lose most of their months. When the
