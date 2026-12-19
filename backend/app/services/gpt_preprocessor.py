@@ -122,7 +122,16 @@ class GptPreprocessor(LlmPreprocessor):
 
     @property
     def engine_name(self) -> str:
-        return self.ENGINE if self.usable else self.fallback.engine_name
+        return self.ENGINE if self.usable else self._fallback_engine()
+
+    def _fallback_engine(self) -> str:
+        """The engine the fallback works with, named without loading GPT-2 just to report it.
+
+        Asking the fallback itself would load GPT-2 inside whatever request asked: a health check would then take
+        seconds while the GPT server is down.
+        """
+        fallback = self.fallback
+        return "gpt2" if fallback.enabled and fallback.load_error is None else "lexicon"
 
     @property
     def model_loaded(self) -> bool:
@@ -139,19 +148,22 @@ class GptPreprocessor(LlmPreprocessor):
             "provider": "openai",
             "model": self.client.model or None,
             "server": self.client.server,
-            # Named without asking the fallback, which would load GPT-2 just to report on itself.
-            "fallback": "gpt2" if self.fallback.enabled else "lexicon",
+            "fallback": self._fallback_engine(),
             "loaded": self.model_loaded,
             "error": self._permanent_error or self.load_error,
         }
 
     def warmup(self) -> bool:
-        """Check that the server answers and offers the configured model (``GET /models``, which costs nothing)."""
+        """Check that the server answers and offers the configured model (``GET /models``, which costs nothing).
+
+        When it does not, the fallback is loaded now, in the warm-up thread, so the first upload does not wait for it.
+        """
         try:
             self._guard()
             self.client.check_model()
         except GptError as exc:
             self._failed(exc)
+            self.fallback.warmup()
             return False
         self._succeeded()
         return True
@@ -174,7 +186,7 @@ class GptPreprocessor(LlmPreprocessor):
             if exc.permanent:
                 self._permanent_error = message
         if not repeated:
-            log.warning("GPT preprocessing unavailable, using %s instead: %s", self.fallback.engine_name, message)
+            log.warning("GPT preprocessing unavailable, using %s instead: %s", self._fallback_engine(), message)
 
     # ------------------------------------------------------- note classification
     def classify_notes(self, notes: Sequence[str]) -> dict[str, NoteClassification]:

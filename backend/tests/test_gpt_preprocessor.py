@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.services.csv_ingest import FIELD_SPECS, detect_column_mapping
-from app.services.gpt_client import GptClient
+from app.services.gpt_client import GptClient, GptError
 from app.services.gpt_preprocessor import GptPreprocessor, build_configured_preprocessor
 from app.services.llm_preprocessor import LlmPreprocessor
 
@@ -149,6 +149,33 @@ def test_a_refused_key_stops_further_requests():
     assert len(fake.requests) == 1
     assert "API key was refused" in pre.status()["error"]
     assert pre.engine_name == "lexicon" and not pre.warmup()
+
+
+def test_reporting_on_the_fallback_does_not_load_it():
+    encoder = HashingEncoder()
+    pre = gpt_preprocessor(
+        FakeGpt(fail=httpx.Response(401, json={"error": "no"})), LlmPreprocessor(encoder, enabled=True)
+    )
+    pre._failed(GptError("refused", permanent=True))
+
+    assert pre.engine_name == "gpt2"
+    status = pre.status()
+    assert (status["engine"], status["fallback"], status["loaded"]) == ("gpt2", "gpt2", False)
+    assert encoder.calls == 0  # health checks stay instant while the GPT server is down
+
+    assert not pre.warmup()
+    assert encoder.calls > 0 and pre.fallback.model_loaded  # a failed warm-up prepares GPT-2 instead
+
+
+def test_a_fallback_that_cannot_load_is_reported_as_the_lexicon():
+    from .conftest import FailingEncoder
+
+    pre = gpt_preprocessor(
+        FakeGpt(fail=httpx.Response(503, text="down")), LlmPreprocessor(FailingEncoder(), enabled=True)
+    )
+    results = pre.classify_notes(["BOGO weekend"])
+    assert results["BOGO weekend"].source == "lexicon"
+    assert pre.engine_name == "lexicon" and pre.status()["fallback"] == "lexicon"
 
 
 # ------------------------------------------------------------- categories
