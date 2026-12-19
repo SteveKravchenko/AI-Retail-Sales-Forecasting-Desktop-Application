@@ -11,3 +11,5 @@ pandas>=2.1
 numpy>=1.26
 python-dateutil>=2.8
 prophet>=1.1.5
+# Current GPT models through an OpenAI-compatible API (OpenAI, or gpt-oss in Ollama / LM Studio)
+httpx>=0.27
