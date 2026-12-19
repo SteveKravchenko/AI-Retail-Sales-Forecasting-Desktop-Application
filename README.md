@@ -1,5 +1,9 @@
 # AI Retail Sales Forecasting
 
+[![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2563eb)](CHANGELOG.md#110---2026-12-19)
+[![Backend CI](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/backend.yml/badge.svg)](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/backend.yml)
+[![Desktop CI](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/desktop.yml/badge.svg)](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/desktop.yml)
+
 A Windows desktop application that helps retail buyers plan stock. Upload a CSV export of past sales, train a
 forecasting model and get 3-, 6- or 12-month predictions as a chart and a table, ready to export to Excel, CSV, PNG or PDF.
 
@@ -12,6 +16,21 @@ forecasting model and get 3-, 6- or 12-month predictions as a chart and a table,
 | **Forecasting** | Prophet with automatic model selection on a hold-out window |
 | **Preprocessing** | GPT: column detection, category clean-up and store-note events. GPT-2 is built in; gpt-oss or the latest OpenAI GPT models can be chosen in Settings |
 | **Storage** | MySQL 8 (datasets, monthly series, trained models, forecast history) |
+
+## What's new in 1.1.0
+
+Version 1.1.0 (19 December 2026) is the latest version. The [changelog](CHANGELOG.md) lists every change.
+
+- **Newer GPT models.** In Settings, choose gpt-oss on your PC (through Ollama or LM Studio) or the latest GPT models
+  through the OpenAI API. In testing, gpt-oss correctly labelled store notes that GPT-2 mislabels. GPT-2 stays built
+  in, as the default and as the fallback when the chosen model cannot be reached. See [GPT models](#gpt-models).
+- **Safer local service.** The forecasting service refuses requests sent by other websites, so a web page open in
+  the browser cannot read or change your data through it.
+- **Sturdier CSV import.** Day-first dates, European number formats, unquoted commas, `inf` values and mistyped
+  years are handled correctly. A first or last month that the file covers only partly is left out of training, so it
+  cannot drag the forecast down.
+- **Fixes.** Health checks answer at once while GPT-2 loads. When the service crashes at start-up, its log always
+  keeps the error.
 
 ## What it does
 
@@ -63,7 +82,7 @@ See [Choosing a GPT model](docs/user-guide.md#choosing-a-gpt-model).
 
 1. Install [MySQL 8](https://dev.mysql.com/downloads/installer/) and create a user for the application
    (see [Installation](docs/installation.md#1-prepare-mysql)).
-2. Run `RetailSalesForecasting-Setup-<version>.exe` from the
+2. Run `RetailSalesForecasting-Setup-1.1.0.exe` from the
    [Releases](../../releases) page and enter the MySQL details when asked.
 3. Start **Retail Sales Forecasting** from the Start menu and drop `sample-data\historical_sales_data.csv`
    (installed alongside the app) onto the dashboard.
@@ -99,6 +118,7 @@ See [Development](docs/development.md) for tests, the database setup and buildin
 | [Architecture](docs/architecture.md) | Components, data flow, GPT preprocessing, model selection, database schema |
 | [REST API](docs/api.md) | Endpoints of the forecasting service with examples |
 | [Development](docs/development.md) | Local setup, tests, CI, building the installer, releasing |
+| [Changelog](CHANGELOG.md) | What changed in each version |
 
 ## Repository layout
 
@@ -119,9 +139,11 @@ docs/               Documentation and screenshots
 
 ## Quality
 
-- **Backend:** 250+ pytest tests covering CSV edge cases, GPT-2 preprocessing with the real model, Prophet training
-  and forecasting, the REST API, and MySQL as well as SQLite.
-- **Desktop:** 150+ xUnit tests for the API client, view models, chart, exports and settings. A XAML lint checks
+- **Backend:** 320+ pytest tests covering CSV edge cases, GPT-2 preprocessing with the real model, GPT preprocessing
+  against a scripted GPT server, Prophet training and forecasting, the REST API, and MySQL as well as SQLite.
+  Optional live tests put real notes, categories and headers to a GPT model such as gpt-oss-20b.
+- **Desktop:** 180+ xUnit tests for the API client, view models, chart, exports, settings, the GPT model list and
+  the service launcher. A XAML lint checks
   that every resource key exists in both themes, and an end-to-end test drives upload → train → 3/6/12-month
   forecasts → export against the real service.
 - **CI:** ruff and pytest against MySQL 8 and real GPT-2. On Windows, a warnings-as-errors build, the unit tests,
