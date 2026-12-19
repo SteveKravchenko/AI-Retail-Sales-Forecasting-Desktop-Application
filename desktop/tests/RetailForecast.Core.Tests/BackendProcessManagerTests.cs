@@ -161,6 +161,31 @@ public class BackendProcessManagerTests
         Assert.Contains("boom", File.ReadAllText(manager.BackendLogFile));
     }
 
+    [SkippableFact]
+    public async Task A_crash_is_reported_even_when_a_child_keeps_the_output_open()
+    {
+        using var dir = new TempDir();
+        var script = dir.File("run_server.py");
+        File.WriteAllText(
+            script,
+            "import subprocess, sys\n"
+            + "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])\n"
+            + "print('boom', flush=True)\n"
+            + "sys.exit(3)\n");
+        var manager = Create(dir.Path);
+        manager.DataDirectory = dir.File("data");
+        manager.OutputDrainTimeout = TimeSpan.FromMilliseconds(500);
+        var python = Environment.GetEnvironmentVariable("RSF_TEST_PYTHON") ?? "python3";
+        Skip.IfNot(CanRun(python), "python is not available");
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await manager.EnsureRunningAsync(new AppSettings { BackendPath = script, PythonPath = python, ApiBaseUrl = $"http://127.0.0.1:{FreePort()}/" });
+
+        Assert.Equal(BackendState.Failed, result.State);
+        Assert.Contains("exited with code 3", result.Message);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3.5), $"The crash took {watch.Elapsed} to report.");
+    }
+
     /// <summary>
     /// Starts the real FastAPI backend through the desktop launcher. Requires RSF_TEST_PYTHON (an interpreter with
     /// the backend requirements) and a MySQL server reachable with the backend's default/.env configuration
