@@ -129,7 +129,7 @@
     },
     {
       "id": "T007",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): reject infinite and impossible quantities",
       "area": "import",
       "priority": 2,
@@ -143,7 +143,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-18"
     },
     {
       "id": "T008",

@@ -124,6 +124,20 @@ def test_upload_validation_errors(client, data, filename, form, status, fragment
     assert fragment in response.json()["detail"]
 
 
+def test_infinite_and_impossible_numbers_do_not_reach_the_database(client):
+    rows = "".join(f"{d:%Y-%m-%d},10,20\n" for d in pd.date_range("2024-01-01", "2024-12-31"))
+    bad = "2024-03-05,inf,20\n2024-03-06,-Infinity,20\n2024-03-07,1e400,20\n2024-03-08,1e39,20\n2024-03-09,10,1e39\n"
+    response = upload(client, f"Date,Units,Revenue\n{rows}{bad}".encode())
+    assert response.status_code == 201, response.text
+    uploaded = response.json()
+    assert uploaded["total_units"] == 3670.0 and uploaded["rejected_rows"] == 4
+    assert "4 row(s) skipped because units were missing, not numeric or impossibly large." in uploaded["warnings"]
+    march = client.get(f"/api/v1/datasets/{uploaded['id']}/monthly").json()["points"][2]
+    assert march["units"] == 320.0
+    model = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"], "engine": "seasonal_trend"})
+    assert model.status_code == 201 and model.json()["metrics"]["mape"] is not None
+
+
 def test_upload_size_limit(tmp_path):
     settings = Settings(database_url=f"sqlite:///{tmp_path / 'x.db'}", data_dir=tmp_path, max_upload_mb=0)
     with TestClient(create_app(settings, preprocessor=LlmPreprocessor(None, enabled=False)), base_url=LOCAL) as small:
