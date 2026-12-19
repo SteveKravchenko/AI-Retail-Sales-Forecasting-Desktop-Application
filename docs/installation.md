@@ -61,6 +61,19 @@ When the app opens it starts the forecasting service (`backend\RetailForecastApi
 the footer changes from *Connecting…* to **MySQL Connected**. Drop `sample-data\historical_sales_data.csv` from the
 installation folder onto the dashboard to try it out, then continue with the [User guide](user-guide.md).
 
+## 4. Optional: a newer GPT model
+
+GPT-2 is installed with the app and needs nothing else. You can use a newer GPT model instead; see
+[Choosing a GPT model](user-guide.md#choosing-a-gpt-model). In short:
+
+- **gpt-oss on this PC:** install [Ollama](https://ollama.com) and run `ollama pull gpt-oss:20b`, or use
+  [LM Studio](https://lmstudio.ai) with `openai/gpt-oss-20b`. The model needs about 16 GB of memory and a 12–14 GB download.
+- **Latest GPT through the OpenAI API:** an OpenAI API key on an account with credit, and HTTPS access to
+  `api.openai.com` from the PC.
+
+Then choose it in **Settings → GPT preprocessing**. The desktop app passes the choice to the service when it starts
+the service. If you start the service yourself, set the `RSF_LLM_PROVIDER` and `RSF_OPENAI_*` settings below.
+
 ## Configuration reference
 
 Every service setting can be put in `backend\.env` or set as an environment variable.
@@ -74,10 +87,15 @@ Every service setting can be put in `backend\.env` or set as an environment vari
 | `RSF_DATA_DIR` | `data` | Logs folder of the service (the desktop app uses `%LOCALAPPDATA%\RetailSalesForecasting\backend`) |
 | `RSF_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `RSF_MAX_UPLOAD_MB` | `50` | Largest CSV accepted |
-| `RSF_LLM_ENABLED` | `true` | Use GPT-2 preprocessing (otherwise keyword rules) |
+| `RSF_LLM_ENABLED` | `true` | Use GPT preprocessing (otherwise keyword rules) |
+| `RSF_LLM_PROVIDER` | `gpt2` | `gpt2` (built in) or `openai`: a GPT model behind an OpenAI-compatible API (OpenAI, Ollama, LM Studio), with GPT-2 as the fallback |
 | `RSF_GPT2_MODEL` | `gpt2` | Hugging Face model id or a folder with the weights |
 | `RSF_LLM_OFFLINE` | `false` | Never download weights; use local files only |
-| `RSF_LLM_WARMUP` | `false` | Load GPT-2 in the background at start-up (the desktop app turns this on) |
+| `RSF_LLM_WARMUP` | `false` | Load GPT-2, or check the GPT server, in the background at start-up (the desktop app turns this on) |
+| `RSF_OPENAI_BASE_URL` | `https://api.openai.com/v1` | API root of the GPT server, e.g. `http://localhost:11434/v1` (Ollama) or `http://localhost:1234/v1` (LM Studio) |
+| `RSF_OPENAI_MODEL` | *(empty)* | GPT model to use, e.g. `gpt-oss:20b`. Without one, GPT-2 does the work |
+| `RSF_OPENAI_API_KEY` | *(empty)* | API key for OpenAI; local servers need none. The desktop app stores it encrypted and passes it to the service |
+| `RSF_OPENAI_TIMEOUT` | `180` | Seconds to wait for one answer from the GPT server |
 | `RSF_MIN_TRAINING_MONTHS` | `6` | Shortest history a model can be trained on |
 | `RSF_INTERVAL_WIDTH` | `0.8` | Default prediction interval |
 

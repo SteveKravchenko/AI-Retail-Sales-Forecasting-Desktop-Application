@@ -58,6 +58,20 @@ pytest -q
 One MySQL test also creates and drops the `retail_forecast_autocreate` database to check automatic database
 creation. Grant the user rights on it, or that test is skipped.
 
+The GPT preprocessor and its chat client are tested against a scripted fake server, so no GPT server or key is
+needed. Three `gpt_live` tests also put real notes, categories and column headers to a real GPT model when one is
+configured. To run them against gpt-oss in Ollama (any OpenAI-compatible server works):
+
+```bash
+ollama pull gpt-oss:20b
+export RSF_TEST_GPT_BASE_URL=http://localhost:11434/v1
+export RSF_TEST_GPT_MODEL=gpt-oss:20b
+# export RSF_TEST_GPT_API_KEY=...         # only for api.openai.com, with e.g. RSF_TEST_GPT_MODEL set to a GPT model id
+pytest -q -m gpt_live
+```
+
+On a CPU without a graphics card the three tests take about two minutes with gpt-oss-20b.
+
 ## Desktop app
 
 ```bash
@@ -90,7 +104,7 @@ Useful command-line options:
 - chart, export (xlsx/csv/png/pdf), settings and backend-launcher tests;
 - `XamlResourceTests`, which read the WPF project's XAML and check that every resource key used exists, that the
   light and dark themes define the same keys, and that every page has a view;
-- two integration tests that are skipped unless configured:
+- integration tests that are skipped unless configured:
 
 ```bash
 # End-to-end against a running service: upload -> train -> 3/6/12-month forecasts -> export
@@ -98,6 +112,11 @@ RSF_API_URL=http://127.0.0.1:8000/ dotnet test tests/RetailForecast.Core.Tests
 
 # Launch the real service through the desktop's backend launcher (needs MySQL as configured in backend/.env)
 RSF_TEST_PYTHON=/path/to/backend/.venv/bin/python dotnet test tests/RetailForecast.Core.Tests
+
+# The same, with the GPT choice from Settings: the service must report the GPT model at this server as ready.
+# Without these two variables the test points the service at a dead port and expects GPT-2 to stand in.
+RSF_TEST_PYTHON=/path/to/backend/.venv/bin/python RSF_TEST_GPT_BASE_URL=http://localhost:11434/v1 \
+  RSF_TEST_GPT_MODEL=gpt-oss:20b dotnet test tests/RetailForecast.Core.Tests
 ```
 
 ## Continuous integration
