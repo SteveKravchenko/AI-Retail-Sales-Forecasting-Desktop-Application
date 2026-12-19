@@ -31,7 +31,7 @@ import logging
 import re
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -365,11 +365,17 @@ class LlmPreprocessor:
     def model_loaded(self) -> bool:
         return self._space is not None
 
+    @property
+    def active_model(self) -> str | None:
+        """Name of the hosted model that did the work, for engines that call one; ``None`` for GPT-2 and the rules."""
+        return None
+
     def status(self) -> dict:
         encoder = self._encoder
         return {
             "enabled": self.enabled,
             "engine": self.engine_name if self.enabled else "lexicon",
+            "provider": "gpt2" if encoder is not None else None,
             "model": getattr(encoder, "model_name_or_path", getattr(encoder, "name", None)),
             "loaded": self.model_loaded,
             "error": self.load_error,
@@ -486,7 +492,7 @@ class LlmPreprocessor:
                 k = parent[k]
             return k
 
-        judge = self._category_judge(keys) if len(keys) > 1 else None
+        judge = self._category_judge({k: groups[k] for k in keys}) if len(keys) > 1 else None
         for i, a in enumerate(keys):
             for b in keys[i + 1 :]:
                 ra, rb = find(a), find(b)
@@ -513,12 +519,14 @@ class LlmPreprocessor:
         merges.sort(key=lambda m: m["canonical"])
         return CategoryNormalization(mapping=mapping, merges=merges)
 
-    def _category_judge(self, keys: Sequence[str]) -> CategoryJudge | None:
+    def _category_judge(self, groups: Mapping[str, Sequence[str]]) -> CategoryJudge | None:
         """Return the language model's opinion on whether two category keys name the same category.
 
-        The judge is consulted only for pairs the string rules did not already merge. It receives the two keys and
-        their string similarity; ``None`` means no language model is available.
+        *groups* maps every category key, most frequent first, to the spellings found in the file. The judge is
+        consulted only for pairs the string rules did not already merge. It receives the two keys and their string
+        similarity; ``None`` means no language model is available.
         """
+        keys = list(groups)
         vectors = self.embed(keys)
         if vectors is None:
             return None

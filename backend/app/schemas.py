@@ -24,8 +24,11 @@ class DatabaseStatus(ApiModel):
 
 class LlmStatus(ApiModel):
     enabled: bool
-    engine: str
+    engine: str  # "gpt" (a current GPT model), "gpt2" or "lexicon": the engine new uploads will use
+    provider: str | None = None  # "openai" (an OpenAI-compatible API) or "gpt2" (the bundled model)
     model: str | None = None
+    server: str | None = None  # host of the OpenAI-compatible API, e.g. api.openai.com or localhost:11434
+    fallback: str | None = None  # engine used when the GPT server cannot be reached
     loaded: bool
     error: str | None = None
 

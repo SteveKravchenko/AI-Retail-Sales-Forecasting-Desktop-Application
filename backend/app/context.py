@@ -17,8 +17,8 @@ from .services.settings_service import get_server_settings
 class AppContext:
     settings: Settings
     db: Database
-    preprocessor: LlmPreprocessor  # GPT-2 backed (falls back to lexicon internally)
-    lexicon: LlmPreprocessor  # rules only, used when GPT-2 is switched off in settings
+    preprocessor: LlmPreprocessor  # GPT-2 or a current GPT model (each falls back internally)
+    lexicon: LlmPreprocessor  # rules only, used when GPT preprocessing is switched off in settings
 
     def default_server_settings(self) -> ServerSettings:
         return ServerSettings(llm_enabled=self.settings.llm_enabled, interval_width=self.settings.interval_width)
