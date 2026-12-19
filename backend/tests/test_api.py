@@ -70,7 +70,7 @@ def test_health_reports_database_and_engines(client):
     assert body["database"]["version"]
     assert body["forecasting_engine"] == "prophet"
     assert body["llm"]["enabled"] is True
-    assert body["version"] == "1.0.0"
+    assert body["version"] == "1.1.0"
     assert client.get("/api/v1/health").status_code == 200
 
 

@@ -139,7 +139,7 @@ one and merges it when every check passes. Risky changes wait for the owner. See
 On Windows with Python 3.12, the .NET 8 SDK and Inno Setup 6:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 1.1.0
 ```
 
 The script:
@@ -152,7 +152,7 @@ The script:
 5. downloads GPT-2 into the staging folder;
 6. compiles `installer\RetailSalesForecasting.iss`.
 
-The result is `artifacts\installer\RetailSalesForecasting-Setup-1.0.0.exe`. Use `-SkipTests` to save time, or
+The result is `artifacts\installer\RetailSalesForecasting-Setup-1.1.0.exe`. Use `-SkipTests` to save time, or
 `-SkipInstaller` to stop after staging.
 
 ## Releasing
@@ -160,7 +160,7 @@ The result is `artifacts\installer\RetailSalesForecasting-Setup-1.0.0.exe`. Use 
 1. Update `<Version>` in `desktop/Directory.Build.props`, `version` in `backend/pyproject.toml` and `__version__`
    in `backend/app/__init__.py`.
 2. Add a section to `CHANGELOG.md`.
-3. Merge to `main`, then tag: `git tag v1.0.0 && git push origin v1.0.0`.
+3. Merge to `main`, then tag: `git tag v1.1.0 && git push origin v1.1.0`.
 
 The release workflow checks that the tag matches the desktop version, builds the installer, and publishes it with
 its SHA-256 checksum and the changelog section as release notes.

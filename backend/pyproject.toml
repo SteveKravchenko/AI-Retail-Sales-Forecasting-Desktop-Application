@@ -1,6 +1,6 @@
 [project]
 name = "retail-forecast-api"
-version = "1.0.0"
+version = "1.1.0"
 description = "FastAPI forecasting service for the AI Retail Sales Forecasting desktop application"
 requires-python = ">=3.10"
 

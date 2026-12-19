@@ -17,11 +17,11 @@
     read paths longer than 260 characters, and the bundled Python packages nest deeply.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 1.0.0
+    powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 1.1.0
 #>
 [CmdletBinding()]
 param(
-    [string] $Version = '1.0.0',
+    [string] $Version = '1.1.0',
     [string] $Python = 'python',
     [string] $WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'rsf-build'),
     [switch] $SkipTests,

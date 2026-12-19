@@ -263,7 +263,7 @@ public class BackendProcessManagerTests
             Assert.Equal(BackendState.Started, result.State);
             Assert.True(manager.IsManaged);
             var health = await api.GetHealthAsync();
-            Assert.Equal("1.0.0", health.Version);
+            Assert.Equal("1.1.0", health.Version);
         }
         finally
         {

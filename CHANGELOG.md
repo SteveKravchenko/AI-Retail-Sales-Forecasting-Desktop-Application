@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-19
+
 ### Added
 
 - Newer GPT models for preprocessing. **Settings → GPT preprocessing** chooses which GPT reads the sales file:
@@ -98,4 +100,5 @@ ahead from a CSV of historical sales.
   a release workflow that builds and publishes the installer for version tags.
 - Documentation: user guide, installation, architecture, REST API and development guides.
 
+[1.1.0]: ../../releases/tag/v1.1.0
 [1.0.0]: ../../releases/tag/v1.0.0

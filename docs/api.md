@@ -36,7 +36,7 @@ the API is complete enough to script uploads and forecasts. While the service ru
 ```json
 {
   "status": "ok",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "app_name": "Retail Sales Forecasting",
   "database": { "connected": true, "engine": "MySQL", "version": "8.0.46", "error": null },
   "llm": {
