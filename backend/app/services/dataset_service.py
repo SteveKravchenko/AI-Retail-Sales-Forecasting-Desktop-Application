@@ -33,9 +33,9 @@ def _none_if_nan(value):
 
 
 def preprocess_frame(frame: pd.DataFrame, preprocessor: LlmPreprocessor) -> tuple[pd.DataFrame, dict]:
-    """Apply GPT-2 category normalisation and note event classification."""
+    """Apply language-model category normalisation and note event classification."""
     frame = frame.copy()
-    summary: dict = {"engine": preprocessor.engine_name}
+    summary: dict = {}
 
     categories = frame["category"].dropna()
     if not categories.empty:
@@ -78,6 +78,8 @@ def preprocess_frame(frame: pd.DataFrame, preprocessor: LlmPreprocessor) -> tupl
             "examples": examples,
             "duration_ms": int((time.perf_counter() - started) * 1000),
         }
+    # Read after the work: an engine that failed part-way through hands over to its fallback.
+    summary["engine"] = preprocessor.engine_name
     return frame, summary
 
 

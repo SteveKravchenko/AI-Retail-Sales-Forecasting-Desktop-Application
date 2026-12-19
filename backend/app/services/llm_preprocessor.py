@@ -31,7 +31,7 @@ import logging
 import re
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -186,6 +186,10 @@ EVENT_LEXICON: dict[str, list[str]] = {
     ],
 }
 _COMPILED_LEXICON = {k: [re.compile(p) for p in v] for k, v in EVENT_LEXICON.items()}
+
+
+# Decides whether two category keys name the same category: (key_a, key_b, string similarity) -> same?
+CategoryJudge = Callable[[str, str, float], bool]
 
 
 class TextEncoder(Protocol):
@@ -482,14 +486,13 @@ class LlmPreprocessor:
                 k = parent[k]
             return k
 
-        vectors = self.embed(keys) if len(keys) > 1 else None
-        index = {k: i for i, k in enumerate(keys)}
+        judge = self._category_judge(keys) if len(keys) > 1 else None
         for i, a in enumerate(keys):
             for b in keys[i + 1 :]:
                 ra, rb = find(a), find(b)
                 if ra == rb:
                     continue
-                if self._same_category(a, b, vectors, index) or self._subset_category(a, b, weights):
+                if self._same_category(a, b, judge) or self._subset_category(a, b, weights):
                     # keep the heavier group as root
                     if weights[ra] >= weights[rb]:
                         parent[rb] = ra
@@ -510,7 +513,25 @@ class LlmPreprocessor:
         merges.sort(key=lambda m: m["canonical"])
         return CategoryNormalization(mapping=mapping, merges=merges)
 
-    def _same_category(self, a: str, b: str, vectors: np.ndarray | None, index: dict[str, int]) -> bool:
+    def _category_judge(self, keys: Sequence[str]) -> CategoryJudge | None:
+        """Return the language model's opinion on whether two category keys name the same category.
+
+        The judge is consulted only for pairs the string rules did not already merge. It receives the two keys and
+        their string similarity; ``None`` means no language model is available.
+        """
+        vectors = self.embed(keys)
+        if vectors is None:
+            return None
+        index = {k: i for i, k in enumerate(keys)}
+
+        def judge(a: str, b: str, ratio: float) -> bool:
+            if ratio < self.CATEGORY_GPT2_CONFIRM_STRING:
+                return False
+            return float(vectors[index[a]] @ vectors[index[b]]) >= self.CATEGORY_GPT2_SIMILARITY
+
+        return judge
+
+    def _same_category(self, a: str, b: str, judge: CategoryJudge | None) -> bool:
         short, long_ = sorted((a, b), key=len)
         # abbreviation: "elec" -> "electronic", "hh goods" stays separate
         if len(short) >= 3 and " " not in short and long_.startswith(short) and len(short) / len(long_) >= 0.3:
@@ -518,10 +539,7 @@ class LlmPreprocessor:
         ratio = difflib.SequenceMatcher(None, a, b).ratio()
         if ratio >= self.CATEGORY_STRING_SIMILARITY:
             return True
-        if vectors is not None and ratio >= self.CATEGORY_GPT2_CONFIRM_STRING:
-            sim = float(vectors[index[a]] @ vectors[index[b]])
-            return sim >= self.CATEGORY_GPT2_SIMILARITY
-        return False
+        return judge(a, b, ratio) if judge is not None else False
 
     def _subset_category(self, a: str, b: str, weights: dict[str, int]) -> bool:
         small, large = sorted((a, b), key=lambda k: weights[k])

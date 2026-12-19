@@ -5,8 +5,9 @@ produce (point-of-sale systems, ERPs, spreadsheets):
 
 * encoding detection (UTF-8 with/without BOM, Windows-1252, Latin-1)
 * delimiter sniffing (``,`` ``;`` tab ``|``)
-* header mapping to canonical fields via synonyms, fuzzy matching and GPT-2
-  semantic similarity, verified against the column *contents*
+* header mapping to canonical fields via synonyms, fuzzy matching and the
+  preprocessing language model (GPT-2 by default), verified against the column
+  *contents*
 * robust date parsing (ISO, US, European, month-only formats)
 * robust number parsing (currency symbols, thousands separators, European
   decimals, accounting-style negatives)
@@ -684,7 +685,8 @@ def detect_column_mapping(
     """Map canonical field names to CSV columns.
 
     Returns ``(mapping, methods)`` where *methods* records how every field was
-    resolved (``override``, ``synonym``, ``fuzzy``, ``gpt2`` or ``content``).
+    resolved (``override``, ``synonym``, ``fuzzy``, ``content`` or the name of the
+    preprocessing engine that matched it, such as ``gpt2``).
     """
     columns = list(frame.columns)
     mapping: dict[str, str] = {}
@@ -732,7 +734,7 @@ def detect_column_mapping(
                     mapping.pop("revenue")
                 break
 
-    # Pass 2: GPT-2 semantic similarity for still-unmapped fields
+    # Pass 2: the language model's semantic match for still-unmapped fields
     if preprocessor is not None:
         remaining = [c for c in columns if c not in used]
         for fld in order:
@@ -748,7 +750,7 @@ def detect_column_mapping(
                 if key == fld and sim > best_sim:
                     best_col, best_sim = col, sim
             if best_col is not None:
-                mapping[fld], methods[fld] = best_col, "gpt2"
+                mapping[fld], methods[fld] = best_col, preprocessor.engine_name
                 used.add(best_col)
                 remaining.remove(best_col)
 
