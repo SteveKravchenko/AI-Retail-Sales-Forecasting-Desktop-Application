@@ -33,9 +33,11 @@ public sealed partial class AboutViewModel : PageViewModel
     public string VersionText => $"Version {AppVersion}";
 
     public string Description =>
-        "A desktop forecasting tool for retail buyers. Upload historical sales as a CSV file, let GPT-2 clean the data "
+        "A desktop forecasting tool for retail buyers. Upload historical sales as a CSV file, let a GPT model clean the data "
         + "(category normalization and promotion/disruption/holiday detection from free-text notes), train a Prophet model "
-        + "and generate 3-, 6- or 12-month sales forecasts that can be exported to CSV, Excel, PNG or PDF.";
+        + "and generate 3-, 6- or 12-month sales forecasts that can be exported to CSV, Excel, PNG or PDF. "
+        + "GPT-2 is built in and works offline; a newer GPT model can be used through the OpenAI API or run on this "
+        + "computer as gpt-oss (Settings, GPT preprocessing).";
 
     [ObservableProperty]
     private IReadOnlyList<AboutItem> _components = [];

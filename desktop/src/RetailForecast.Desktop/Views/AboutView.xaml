@@ -54,7 +54,7 @@
                 <StackPanel>
                     <TextBlock Text="Built with" Style="{StaticResource Text.CardTitle}" Margin="0,0,0,10" />
                     <TextBlock Style="{StaticResource Text.Subtle}" FontSize="14" LineHeight="22"
-                               Text="Prophet (forecasting) · GPT-2 by OpenAI via Hugging Face Transformers (preprocessing) · FastAPI and SQLAlchemy (service) · MySQL (storage) · .NET 8 WPF, CommunityToolkit.Mvvm, OxyPlot, ClosedXML and SkiaSharp (desktop)." />
+                               Text="Prophet (forecasting) · GPT-2 via Hugging Face Transformers, or gpt-oss and newer GPT models through an OpenAI-compatible API (preprocessing) · FastAPI and SQLAlchemy (service) · MySQL (storage) · .NET 8 WPF, CommunityToolkit.Mvvm, OxyPlot, ClosedXML and SkiaSharp (desktop)." />
                 </StackPanel>
             </Border>
         </StackPanel>

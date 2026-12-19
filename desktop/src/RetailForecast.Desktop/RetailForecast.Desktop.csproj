@@ -9,7 +9,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Description>Retail sales forecasting with Prophet and GPT-2 preprocessing.</Description>
+    <Description>Retail sales forecasting with Prophet and GPT preprocessing.</Description>
   </PropertyGroup>
 
   <ItemGroup>

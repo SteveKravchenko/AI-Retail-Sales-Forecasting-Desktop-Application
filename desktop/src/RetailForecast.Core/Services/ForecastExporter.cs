@@ -110,7 +110,7 @@ public sealed class ForecastExporter : IForecastExporter
             ("Scope", Format.ScopeLabel(forecast.Scope)),
             ("Period", Format.DateRange(forecast.StartMonth, forecast.EndMonth)),
             ("Duration", Format.HorizonLabel(forecast.HorizonMonths)),
-            ("Model", $"{Format.EngineLabel(forecast.Engine)}{(forecast.UsedLlmFeatures ? " + GPT-2 features" : string.Empty)}"),
+            ("Model", $"{Format.EngineLabel(forecast.Engine)}{(forecast.UsedLlmFeatures ? " + store-note events" : string.Empty)}"),
             ("Model accuracy (hold-out)", Format.Percent(forecast.Accuracy)),
             ("Total predicted units", Math.Round(forecast.TotalPredicted)),
             ("Generated", Format.Timestamp(forecast.CreatedAt)),
@@ -218,7 +218,7 @@ public sealed class ForecastExporter : IForecastExporter
             margin, y, textPaint);
         y += 14;
         var modelText = $"Dataset: {forecast.DatasetName ?? "#" + forecast.DatasetId}   Model: {Format.EngineLabel(forecast.Engine)}"
-            + (forecast.UsedLlmFeatures ? " + GPT-2 event features" : string.Empty)
+            + (forecast.UsedLlmFeatures ? " + store-note events" : string.Empty)
             + $"   Hold-out accuracy: {Format.Percent(forecast.Accuracy)}";
         canvas.DrawText(modelText, margin, y, mutedPaint);
         y += 18;
@@ -275,7 +275,7 @@ public sealed class ForecastExporter : IForecastExporter
         y += 8;
         canvas.DrawText($"Total predicted: {Format.Units(forecast.TotalPredicted)} units", margin + 6, y, boldPaint);
         canvas.DrawText(
-            $"Generated {Format.Timestamp(forecast.CreatedAt)} by Retail Sales Forecasting · Prophet time-series model with GPT-2 preprocessing",
+            $"Generated {Format.Timestamp(forecast.CreatedAt)} by Retail Sales Forecasting · Prophet time-series model with GPT preprocessing",
             margin, pageHeight - margin + 10, mutedPaint);
         document.EndPage();
         document.Close();

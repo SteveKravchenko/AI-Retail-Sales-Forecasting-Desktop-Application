@@ -7,7 +7,7 @@
         <StackPanel Margin="36,28,36,32">
             <TextBlock Text="Train Model" Style="{StaticResource Text.PageTitle}" />
             <TextBlock Style="{StaticResource Text.PageSubtitle}" Margin="0,4,0,22"
-                       Text="Prophet learns trend and yearly seasonality from your monthly sales. GPT-2 turns store notes into promotion and disruption signals, which are kept only when they improve accuracy on recent months." />
+                       Text="Prophet learns trend and yearly seasonality from your monthly sales. The GPT model turns store notes into promotion and disruption signals, which are kept only when they improve accuracy on recent months." />
 
             <!-- Options -->
             <Border Style="{StaticResource Card}">
@@ -55,7 +55,7 @@
                         <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding UseLlmFeatures}" VerticalAlignment="Center"
                                   AutomationProperties.AutomationId="UseGpt2Features">
                             <StackPanel>
-                                <TextBlock Text="Use GPT-2 event features" FontWeight="Medium" />
+                                <TextBlock Text="Use events from the store notes" FontWeight="Medium" />
                                 <TextBlock Text="Promotion and disruption intensity from store notes, added as Prophet regressors when they help."
                                            Style="{StaticResource Text.Subtle}" FontSize="12" />
                             </StackPanel>
@@ -98,7 +98,7 @@
                     <StackPanel Orientation="Horizontal">
                         <controls:IconView Data="{StaticResource Icon.Sparkles}" Width="22" Height="22" Foreground="{DynamicResource Brush.Accent}" VerticalAlignment="Top" />
                         <StackPanel Margin="12,0,0,0">
-                            <TextBlock Text="GPT-2 preprocessing impact" FontWeight="SemiBold" />
+                            <TextBlock Text="Store-note events impact" FontWeight="SemiBold" />
                             <TextBlock Text="{Binding LlmBenefitText}" TextWrapping="Wrap" Margin="0,3,0,0" MaxWidth="900" HorizontalAlignment="Left"
                                        AutomationProperties.AutomationId="Gpt2Benefit" />
                         </StackPanel>

@@ -18,7 +18,7 @@
                 <StackPanel Grid.Column="1" Margin="16,0,16,0">
                     <TextBlock Text="Retail Sales Forecasting" Style="{StaticResource Text.PageTitle}" />
                     <TextBlock Style="{StaticResource Text.PageSubtitle}"
-                               Text="Upload your sales data, train the model, and generate accurate sales forecasts using Prophet and GPT-2." />
+                               Text="Upload your sales data, train the model, and generate accurate sales forecasts using Prophet and GPT." />
                 </StackPanel>
                 <Button Grid.Column="2" Style="{StaticResource Button.Icon}" VerticalAlignment="Top" Command="{Binding ToggleThemeCommand}"
                         ToolTip="Switch between light and dark theme" AutomationProperties.AutomationId="ThemeToggle" AutomationProperties.Name="Toggle theme">
