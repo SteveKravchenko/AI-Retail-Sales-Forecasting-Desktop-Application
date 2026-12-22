@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,
+  and the buyer was only told that it "exited with code 1" and to read a log file. With the default address the app
+  now picks a free port on the computer and connects there; About shows the address in use. An address typed in
+  Settings is never changed: when its port is taken, the message names the port and how to free it.
 - When GPT-2 cannot be loaded because its packages fail to import (left out of an install, or a PyTorch library that
   does not load on the PC), About and Settings no longer say "GPT switched off". They say that keyword rules are in
   use and why, and `/health` reports GPT as on, with `provider` `"gpt2"` and the import error.

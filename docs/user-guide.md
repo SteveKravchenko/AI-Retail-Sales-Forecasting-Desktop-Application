@@ -188,7 +188,9 @@ can export it. **Delete** removes it.
 - **GPT preprocessing:** whether a GPT model reads new uploads, and which one (see
   [Choosing a GPT model](#choosing-a-gpt-model)). When it is off, keyword rules are used instead.
 - **Forecasting service:** the service URL (default `http://127.0.0.1:8000/`) and whether the app starts the
-  service itself. You can also set a different service executable or a Python interpreter (developers only).
+  service itself. When another program already uses port 8000, the app starts the service on a free port instead and
+  About shows the address in use. A URL you typed is always used as it is: if its port is taken, the app says so.
+  You can also set a different service executable or a Python interpreter (developers only).
   **Test connection** checks the service and database, **Restart service** restarts it, and **Open log folder**
   shows the logs.
 - **MySQL database:** with *Use this connection when starting the service* switched on, the app passes these
@@ -257,6 +259,7 @@ where the logs are.
 | Symptom | What to do |
 |---|---|
 | Footer shows **Service Offline** | Open Settings → **Restart service**. If it still fails, read `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs\backend-console.log`. |
+| "Port … is in use by another program" | The service URL you entered in Settings names a port that another program holds. Close that program, or enter another port (for example `http://127.0.0.1:8001/`) and click **Restart service**. |
 | Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
 | "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
 | "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |

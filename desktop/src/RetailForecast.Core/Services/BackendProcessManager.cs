@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 
 namespace RetailForecast.Core.Services;
 
@@ -65,6 +67,12 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         "RetailSalesForecasting",
         "backend");
 
+    /// <summary>
+    /// The address the app uses until the user types another (<see cref="AppSettings.DefaultApiUrl"/>). Only this
+    /// address moves to a free port when another program holds its port; an address the user typed never changes.
+    /// </summary>
+    internal Uri DefaultAddress { get; set; } = new(AppSettings.DefaultApiUrl);
+
     public bool IsManaged => _process is { HasExited: false };
 
     public async Task<BackendStartResult> EnsureRunningAsync(AppSettings settings, CancellationToken ct = default)
@@ -86,6 +94,19 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
             return new BackendStartResult(
                 BackendState.NotConfigured,
                 "The forecasting service could not be found. Set its location in Settings → Backend.");
+        }
+
+        var configured = new Uri(settings.ApiBaseUrl);
+        var (address, conflict) = ChooseAddress(configured);
+        if (conflict is not null)
+        {
+            return new BackendStartResult(BackendState.Failed, conflict);
+        }
+
+        if (address != configured)
+        {
+            launch = launch with { Arguments = WithPort(launch.Arguments, address.Port) };
+            _api.BaseAddress = address;
         }
 
         try
@@ -114,8 +135,12 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
 
             if (await IsReachableAsync(ct).ConfigureAwait(false))
             {
-                AppLog.Info($"Backend started ({launch.FileName})");
-                return new BackendStartResult(BackendState.Started, "Forecasting service started.");
+                AppLog.Info($"Backend started ({launch.FileName}) at {address}");
+                return new BackendStartResult(
+                    BackendState.Started,
+                    address == configured
+                        ? "Forecasting service started"
+                        : $"Forecasting service started on port {address.Port}, because port {configured.Port} is taken");
             }
 
             await Task.Delay(500, ct).ConfigureAwait(false);
@@ -172,6 +197,105 @@ public sealed class BackendProcessManager : IBackendManager, IDisposable
         }
 
         return new BackendLaunchInfo(candidate, args, workingDir, env);
+    }
+
+    /// <summary>
+    /// Works out where the service can listen. The configured address is kept when its port is free. When another
+    /// program holds the port, the default address moves to a free port on this computer, while an address the user
+    /// typed is kept and the conflict is returned for the user to resolve.
+    /// </summary>
+    internal (Uri Address, string? Conflict) ChooseAddress(Uri configured)
+    {
+        if (PortProblem(configured) is not { } problem)
+        {
+            return (configured, null);
+        }
+
+        if (configured != DefaultAddress)
+        {
+            return (configured, $"Port {configured.Port} is {problem}, so the forecasting service cannot start at {configured}. "
+                + "Close the program using it, or enter a free port in Settings → Forecasting service → Service URL.");
+        }
+
+        int port;
+        try
+        {
+            port = FreeLocalPort(IPAddress.Loopback);
+        }
+        catch (SocketException ex)
+        {
+            return (configured, $"Port {configured.Port} is {problem}, and no free port was found for the forecasting service: {ex.Message}");
+        }
+
+        AppLog.Warn($"Port {configured.Port} is {problem}; the forecasting service uses port {port} instead.");
+        return (new UriBuilder(configured) { Port = port }.Uri, null);
+    }
+
+    /// <summary>
+    /// Says why the service could not listen at <paramref name="address"/> ("in use by another program"), or returns
+    /// null when it can, or when the address is not one of this computer's and cannot be checked from here.
+    /// The probe opens a listening socket the way the service does, so it sees the same conflicts.
+    /// </summary>
+    internal static string? PortProblem(Uri address)
+    {
+        var host = address.DnsSafeHost;
+        var ip = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            ? IPAddress.Loopback
+            : IPAddress.TryParse(host, out var parsed) ? parsed : null;
+        if (ip is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var probe = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            if (!OperatingSystem.IsWindows())
+            {
+                // Python sets this outside Windows, so a port that only holds connections closing down is free to it.
+                // On Windows the option would let the probe share a port another program listens on.
+                probe.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            }
+
+            probe.Bind(new IPEndPoint(ip, address.Port));
+            probe.Listen(1);
+            return null;
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            return "in use by another program";
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AccessDenied)
+        {
+            return "reserved by Windows or another program";
+        }
+        catch (SocketException)
+        {
+            // Not an address of this computer, for example: the service reports its own error.
+            return null;
+        }
+    }
+
+    private static int FreeLocalPort(IPAddress ip)
+    {
+        var listener = new TcpListener(ip, 0);
+        listener.Start();
+        try
+        {
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static List<string> WithPort(IReadOnlyList<string> arguments, int port)
+    {
+        var result = arguments.ToList();
+        var index = result.LastIndexOf("--port");
+        result[index + 1] = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return result;
     }
 
     private string? FindDefaultBackend()

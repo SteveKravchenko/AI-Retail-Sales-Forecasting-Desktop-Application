@@ -62,7 +62,7 @@ public sealed partial class AboutViewModel : PageViewModel
         Components =
         [
             new("Desktop application", $"{AppVersion} (.NET {Environment.Version})"),
-            new("Forecasting service", h is null ? "not reachable" : $"{h.Version} at {Workspace.Settings.ApiBaseUrl}"),
+            new("Forecasting service", h is null ? "not reachable" : $"{h.Version} at {Workspace.Api.BaseAddress}"),
             new("Forecasting engine", h is null ? "–" : h.ProphetVersion is null ? h.ForecastingEngine : $"Prophet {h.ProphetVersion}"),
             new("Preprocessing", h is null ? "–" : SettingsViewModel.LlmLabel(h.Llm)),
             new("Database", h is null ? "–" : h.Database.Connected ? $"MySQL {h.Database.Version}" : $"not connected ({h.Database.Error})"),

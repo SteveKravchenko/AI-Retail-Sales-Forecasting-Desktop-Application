@@ -169,7 +169,7 @@
     },
     {
       "id": "T009",
-      "status": "todo",
+      "status": "done",
       "title": "fix(desktop): start the service when port 8000 is taken",
       "area": "startup",
       "priority": 2,
@@ -183,7 +183,8 @@
       "files": [
         "desktop/src/RetailForecast.Core/Services/BackendProcessManager.cs"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-21"
     },
     {
       "id": "T010",
