@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 
 import pandas as pd
 import pytest
@@ -230,6 +231,16 @@ def test_extra_hosts_can_be_allowed(tmp_path):
         assert remote.get("/health", headers={"origin": "http://forecast-server:8000"}).status_code == 200
         assert remote.get("/health", headers={"host": "10.0.0.5:8000"}).status_code == 200
         assert remote.get("/health", headers={"host": "other-server:8000"}).status_code == 403
+
+
+def test_health_names_gpt2_that_cannot_be_imported(tmp_path, monkeypatch):
+    # As without the GPT-2 packages, or when a PyTorch DLL fails to load: GPT stays on and the reason is reported.
+    monkeypatch.setitem(sys.modules, "torch", None)
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'x.db'}", data_dir=tmp_path / "data", llm_enabled=True)
+    with TestClient(create_app(settings), base_url=LOCAL) as client:
+        llm = client.get("/health").json()["llm"]
+    assert (llm["enabled"], llm["engine"], llm["provider"], llm["loaded"]) == (True, "lexicon", "gpt2", False)
+    assert "GPT-2 packages could not be imported" in llm["error"]
 
 
 def test_the_address_the_service_listens_on_is_allowed(tmp_path):

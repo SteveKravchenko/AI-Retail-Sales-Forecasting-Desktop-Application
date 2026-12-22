@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- When GPT-2 cannot be loaded because its packages fail to import (left out of an install, or a PyTorch library that
+  does not load on the PC), About and Settings no longer say "GPT switched off". They say that keyword rules are in
+  use and why, and `/health` reports GPT as on, with `provider` `"gpt2"` and the import error.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

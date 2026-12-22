@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from collections import Counter
 
 import pytest
@@ -146,6 +147,23 @@ def test_disabled_preprocessor_reports_lexicon():
     assert not pre.enabled
     assert pre.engine_name == "lexicon"
     assert pre.embed(["x"]) is None
+    status = pre.status()
+    assert (status["enabled"], status["engine"], status["provider"], status["error"]) == (False, "lexicon", None, None)
+
+
+def test_gpt2_that_cannot_be_imported_is_reported_as_unavailable_not_switched_off(monkeypatch):
+    # As without the GPT-2 packages, or when a PyTorch DLL fails to load on a PC.
+    monkeypatch.setitem(sys.modules, "torch", None)
+    pre = build_preprocessor(True, "gpt2")
+
+    assert not pre.enabled  # uploads use the rules
+    assert pre.engine_name == "lexicon"
+    status = pre.status()
+    assert (status["enabled"], status["provider"]) == (True, "gpt2")  # GPT is still on, and GPT-2 is the choice
+    assert (status["engine"], status["loaded"]) == ("lexicon", False)
+    assert status["error"].startswith("GPT-2 packages could not be imported (")
+    assert "torch" in status["error"]
+    assert pre.classify_notes(["BOGO weekend"])["BOGO weekend"].label == "promotion"
 
 
 # ------------------------------------------------------------------ real GPT-2

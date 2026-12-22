@@ -148,7 +148,7 @@
     },
     {
       "id": "T008",
-      "status": "todo",
+      "status": "blocked",
       "title": "feat(desktop): let buyers correct the detected columns",
       "area": "import",
       "priority": 2,
@@ -164,7 +164,8 @@
         "desktop/src/RetailForecast.Core/ViewModels/UploadViewModel.cs",
         "desktop/src/RetailForecast.Desktop/Views/UploadView.xaml"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "note": "Left for the owner on 2026-12-21: this adds controls to the Upload page, and the scheduled cloud run cannot build the desktop app (no .NET SDK, NuGet blocked) or download the CI screenshots to look at it. Set it back to todo for a run that can build and see the WPF window."
     },
     {
       "id": "T009",
@@ -425,6 +426,26 @@
       "dependsOn": [
         "T018"
       ]
+    },
+    {
+      "id": "T022",
+      "status": "done",
+      "title": "fix(gpt): say GPT-2 could not load instead of calling GPT switched off",
+      "area": "preprocessing",
+      "priority": 2,
+      "risk": "low",
+      "why": "When the GPT-2 packages cannot be imported (left out of a development install, or a PyTorch DLL that fails to load on a PC), /health reports GPT preprocessing as switched off with no provider, so About and Settings say 'GPT switched off (keyword rules)' although the buyer left it on and the reason is in the log only. Confirmed: in an install without the GPT-2 packages, test_settings_choose_the_engine fails because the provider is None, which also stops every autopilot pull request at the backend tests.",
+      "accept": [
+        "Without the GPT-2 packages, /health reports enabled true, provider gpt2, engine lexicon and the import error",
+        "Switching GPT preprocessing off still reports enabled false and no provider",
+        "The backend tests pass with and without the GPT-2 packages installed"
+      ],
+      "files": [
+        "backend/app/services/llm_preprocessor.py",
+        "backend/tests/test_llm_preprocessor.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-21"
     }
   ]
 }
