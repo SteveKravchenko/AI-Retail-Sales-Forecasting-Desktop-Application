@@ -350,6 +350,9 @@ class LlmPreprocessor:
 
     def __init__(self, encoder: TextEncoder | None = None, enabled: bool = True) -> None:
         self._encoder = encoder
+        # GPT-2 was asked for but has no model: its packages could not be imported. Uploads use the rules, while
+        # status() says GPT-2 is unavailable rather than switched off.
+        self.unavailable = enabled and encoder is None
         self.enabled = enabled and encoder is not None
         self._space: SemanticSpace | None = None
         self._centroids: dict[str, np.ndarray] | None = None
@@ -379,9 +382,9 @@ class LlmPreprocessor:
         """
         encoder = self._encoder
         return {
-            "enabled": self.enabled,
+            "enabled": self.enabled or self.unavailable,
             "engine": "gpt2" if self.enabled and self.load_error is None else "lexicon",
-            "provider": "gpt2" if encoder is not None else None,
+            "provider": "gpt2" if encoder is not None or self.unavailable else None,
             "model": getattr(encoder, "model_name_or_path", getattr(encoder, "name", None)),
             "loaded": self.model_loaded,
             "error": self.load_error,
@@ -577,9 +580,9 @@ def build_preprocessor(enabled: bool, model_name_or_path: str, offline: bool = F
     try:
         import torch  # noqa: F401, PLC0415
         import transformers  # noqa: F401, PLC0415
-    except Exception as exc:  # pragma: no cover - depends on environment
-        pre = LlmPreprocessor(encoder=None, enabled=False)
-        pre.load_error = f"GPT-2 dependencies not installed ({type(exc).__name__}: {exc})"
+    except Exception as exc:  # not installed, or a PyTorch DLL that fails to load
+        pre = LlmPreprocessor(encoder=None, enabled=True)
+        pre.load_error = f"GPT-2 packages could not be imported ({type(exc).__name__}: {exc})"
         log.warning(pre.load_error)
         return pre
     return LlmPreprocessor(Gpt2Encoder(model_name_or_path, local_files_only=offline), enabled=True)

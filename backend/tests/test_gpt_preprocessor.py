@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import types
 
 import httpx
 import pytest
@@ -251,7 +253,11 @@ def test_warmup_checks_the_model_is_offered():
     assert "does not offer the model 'gpt-oss:120b'" in pre.status()["error"]
 
 
-def test_settings_choose_the_engine(tmp_path):
+def test_settings_choose_the_engine(tmp_path, monkeypatch):
+    # GPT-2 is only named here, never loaded, so the choice is the same whether or not its packages are installed.
+    # Without them, the GPT-2 engine reports itself unavailable (see test_llm_preprocessor) and the fallback is "lexicon".
+    for name in ("torch", "transformers"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     base = {"_env_file": None, "llm_offline": True, "gpt2_model": str(tmp_path / "missing")}
     gpt2 = build_configured_preprocessor(Settings(**base))
     assert type(gpt2) is LlmPreprocessor and gpt2.status()["provider"] == "gpt2"

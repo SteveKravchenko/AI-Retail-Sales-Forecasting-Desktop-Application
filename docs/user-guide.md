@@ -260,7 +260,7 @@ where the logs are.
 | Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
 | "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
 | "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |
-| About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded. Forecasts still work using keyword rules. Check `backend.log` for the reason. |
+| About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded; the reason follows in brackets, and `backend.log` has the details. Forecasts still work using keyword rules. "GPT switched off" appears only when *Use GPT to read the sales file* is off in Settings. |
 | About shows "GPT-2 until the GPT model … answers" | The chosen GPT server did not answer or refused the request; the reason follows. Start Ollama or LM Studio, or check the API key and the account's credit, then **Restart service**. GPT-2 does the work meanwhile. |
 | **Load models** says "Nothing answers at …" | Ollama or LM Studio is not running, or its server address differs. In LM Studio, start the server on the Developer tab. |
 | Anything else | Logs are in `%LOCALAPPDATA%\RetailSalesForecasting\logs` (desktop) and `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs` (service). |

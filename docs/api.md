@@ -53,7 +53,9 @@ the API is complete enough to script uploads and forecasts. While the service ru
 `database.connected` is `false`, with the reason in `error`.
 
 `llm.engine` is the engine the next upload will use: `"gpt2"`, `"gpt"` or `"lexicon"`. It is `"lexicon"` when GPT
-preprocessing is switched off or GPT-2 could not be loaded. With `RSF_LLM_PROVIDER=openai` the service uses a GPT
+preprocessing is switched off or GPT-2 could not be loaded. Only switching it off makes `enabled` `false`; when GPT-2
+could not be loaded, `provider` stays `"gpt2"` and `error` gives the reason, such as packages that could not be
+imported. With `RSF_LLM_PROVIDER=openai` the service uses a GPT
 model through an OpenAI-compatible API, and `llm` looks like this:
 
 ```json
