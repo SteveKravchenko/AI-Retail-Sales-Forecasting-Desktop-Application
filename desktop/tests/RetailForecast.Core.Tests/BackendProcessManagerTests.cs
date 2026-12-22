@@ -143,6 +143,122 @@ public class BackendProcessManagerTests
         Assert.False(result.IsRunning);
     }
 
+    [Fact]
+    public void A_free_port_is_kept()
+    {
+        var manager = Create(AppContext.BaseDirectory);
+        var address = new Uri($"http://127.0.0.1:{FreePort()}/");
+        manager.DefaultAddress = address;
+
+        var (chosen, conflict) = manager.ChooseAddress(address);
+
+        Assert.Equal(address, chosen);
+        Assert.Null(conflict);
+    }
+
+    [Fact]
+    public void A_taken_default_port_moves_to_a_free_one()
+    {
+        using var other = Occupy(out var port);
+        var manager = Create(AppContext.BaseDirectory);
+        manager.DefaultAddress = new Uri($"http://127.0.0.1:{port}/");
+        Assert.NotNull(BackendProcessManager.PortProblem(manager.DefaultAddress));
+
+        var (chosen, conflict) = manager.ChooseAddress(manager.DefaultAddress);
+
+        Assert.Null(conflict);
+        Assert.Equal("127.0.0.1", chosen.Host);
+        Assert.NotEqual(port, chosen.Port);
+        Assert.Null(BackendProcessManager.PortProblem(chosen));
+    }
+
+    [Fact]
+    public async Task A_taken_port_the_user_typed_is_kept_and_named()
+    {
+        using var other = Occupy(out var port);
+        var manager = Create(AppContext.BaseDirectory);
+        var typed = $"http://127.0.0.1:{port}/";
+
+        var (chosen, conflict) = manager.ChooseAddress(new Uri(typed));
+        var result = await manager.EnsureRunningAsync(new AppSettings { ApiBaseUrl = typed });
+
+        Assert.Equal(new Uri(typed), chosen);
+        Assert.NotNull(conflict);
+        Assert.Equal(BackendState.Failed, result.State);
+        Assert.StartsWith($"Port {port} is ", result.Message);
+        Assert.Contains("another program", result.Message);
+        Assert.Contains(typed, result.Message);
+        Assert.Contains("Service URL", result.Message);
+        Assert.False(manager.IsManaged);
+    }
+
+    [Fact]
+    public void Addresses_of_other_computers_are_not_probed()
+    {
+        Assert.Null(BackendProcessManager.PortProblem(new Uri("http://forecast-server:8000/")));
+    }
+
+    /// <summary>Starts a stand-in service that answers /health while another program holds the default port.</summary>
+    [SkippableFact]
+    public async Task The_service_starts_on_a_free_port_when_the_default_one_is_taken()
+    {
+        var python = Environment.GetEnvironmentVariable("RSF_TEST_PYTHON") ?? "python3";
+        Skip.IfNot(CanRun(python), "python is not available");
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File("health.json"), Fixtures.Json("health"));
+        var script = dir.File("run_server.py");
+        File.WriteAllText(script, HealthServerScript);
+        using var other = Occupy(out var port);
+        var defaultAddress = new Uri($"http://127.0.0.1:{port}/");
+        var api = new ForecastApiClient(new HttpClient(), defaultAddress);
+        using var manager = new BackendProcessManager(api, new PassthroughSecretProtector(), dir.Path)
+        {
+            DataDirectory = dir.File("data"),
+            DefaultAddress = defaultAddress,
+            StartupTimeout = TimeSpan.FromSeconds(60),
+        };
+
+        try
+        {
+            var result = await manager.EnsureRunningAsync(new AppSettings { ApiBaseUrl = defaultAddress.AbsoluteUri, BackendPath = script, PythonPath = python });
+
+            Assert.True(result.IsRunning, result.Message + Environment.NewLine + (File.Exists(manager.BackendLogFile) ? File.ReadAllText(manager.BackendLogFile) : string.Empty));
+            Assert.Equal(BackendState.Started, result.State);
+            Assert.NotEqual(port, api.BaseAddress.Port);
+            Assert.Equal($"Forecasting service started on port {api.BaseAddress.Port}, because port {port} is taken", result.Message);
+            Assert.Equal("1.0.0", (await api.GetHealthAsync()).Version);
+        }
+        finally
+        {
+            manager.Stop();
+        }
+    }
+
+    private const string HealthServerScript = """
+        import argparse
+        import http.server
+        import os
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--host")
+        parser.add_argument("--port", type=int)
+        args = parser.parse_args()
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "health.json"), "rb") as f:
+            body = f.read()
+
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+
+        http.server.HTTPServer((args.host, args.port), Health).serve_forever()
+        """;
+
     [SkippableFact]
     public async Task Crashing_backend_is_detected()
     {
@@ -316,6 +432,16 @@ public class BackendProcessManagerTests
         {
             return false;
         }
+    }
+
+    /// <summary>Stands in for another program listening on a free local port.</summary>
+    private static Socket Occupy(out int port)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        socket.Listen(1);
+        port = ((IPEndPoint)socket.LocalEndPoint!).Port;
+        return socket;
     }
 
     internal static int FreePort()

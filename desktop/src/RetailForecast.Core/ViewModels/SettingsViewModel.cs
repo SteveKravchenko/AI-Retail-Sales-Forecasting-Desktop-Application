@@ -384,7 +384,12 @@ public sealed partial class SettingsViewModel : PageViewModel
 
         var after = (s.ApiBaseUrl, s.BackendPath, s.PythonPath, s.OverrideDatabase, s.DatabaseHost, s.DatabasePort, s.DatabaseName, s.DatabaseUser, s.DatabasePasswordProtected);
         var gptAfter = (s.GptProvider, s.OpenAiModel, s.OpenAiApiKeyProtected, s.LocalGptServerUrl, s.LocalGptModel);
-        Workspace.Api.BaseAddress = new Uri(s.ApiBaseUrl);
+        if (s.ApiBaseUrl != before.ApiBaseUrl)
+        {
+            // Otherwise the service keeps the address it runs at, which differs when its port was taken at start.
+            Workspace.Api.BaseAddress = new Uri(s.ApiBaseUrl);
+        }
+
         return before != after || gptBefore != gptAfter;
     }
 
@@ -467,7 +472,11 @@ public sealed partial class SettingsViewModel : PageViewModel
 
         var previous = Workspace.Api.BaseAddress;
         var url = ApiBaseUrl.Trim();
-        Workspace.Api.BaseAddress = new Uri(url.EndsWith('/') ? url : url + "/");
+        var typed = new Uri(url.EndsWith('/') ? url : url + "/");
+
+        // The saved address is tested where the service answers, which is another port when its own was taken at start.
+        var saved = Uri.TryCreate(Workspace.Settings.ApiBaseUrl, UriKind.Absolute, out var stored) && stored == typed;
+        Workspace.Api.BaseAddress = saved ? previous : typed;
         ConnectionResult = "Testing…";
         ConnectionOk = null;
         using (Status.BeginBusy("Testing connection…"))

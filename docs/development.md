@@ -82,7 +82,9 @@ dotnet run --project src/RetailForecast.Desktop          # Windows
 ```
 
 When no service answers at the configured URL (Settings → Forecasting service, default `http://127.0.0.1:8000/`),
-the app looks for `backend/run_server.py` in a parent folder and starts it with `python`. Activate the backend's
+the app looks for `backend/run_server.py` in a parent folder and starts it with `python`. If another program holds
+port 8000, the default URL moves to a free port for that session; a URL set in Settings or with `--api-url` is
+never moved, and the app reports the conflict instead. Activate the backend's
 virtual environment in the same terminal first, or set the interpreter under Settings → Python interpreter.
 
 Useful command-line options:

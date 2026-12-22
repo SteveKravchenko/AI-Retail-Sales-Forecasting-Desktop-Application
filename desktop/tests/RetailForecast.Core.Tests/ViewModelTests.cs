@@ -558,6 +558,42 @@ public class SettingsViewModelTests
     }
 
     [Fact]
+    public void Saving_other_settings_keeps_the_port_the_service_moved_to()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        host.Api.BaseAddress = new Uri("http://127.0.0.1:50123/");
+        vm.SelectedTheme = SettingsViewModel.ThemeOptions[1];
+
+        Assert.False(vm.ApplyLocal(host.Settings));
+
+        Assert.Equal(AppSettings.DefaultApiUrl, host.Settings.ApiBaseUrl);
+        Assert.Equal("http://127.0.0.1:50123/", host.Api.BaseAddress.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Test_connection_checks_the_saved_address_where_the_service_runs()
+    {
+        using var host = new TestHost();
+        host.Handler.On(HttpMethod.Get, "health", request => request.RequestUri!.Port == 50123
+            ? FakeHttpHandler.Response(Fixtures.Json("health"))
+            : throw new HttpRequestException("Connection refused"));
+        host.Api.BaseAddress = new Uri("http://127.0.0.1:50123/");
+        var vm = Create(host);
+
+        await vm.TestConnectionCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ConnectionOk, vm.ConnectionResult);
+
+        vm.ApiBaseUrl = "http://127.0.0.1:9000";
+        await vm.TestConnectionCommand.ExecuteAsync(null);
+
+        Assert.False(vm.ConnectionOk);
+        Assert.Contains("127.0.0.1:9000", vm.ConnectionResult);
+        Assert.Equal("http://127.0.0.1:50123/", host.Api.BaseAddress.AbsoluteUri);
+    }
+
+    [Fact]
     public async Task Save_stores_local_and_server_settings()
     {
         using var host = new TestHost();
@@ -898,5 +934,17 @@ public class AboutViewModelTests
         Assert.Contains(vm.Components, c => c.Label == "Database" && c.Value.StartsWith("MySQL 8.0", StringComparison.Ordinal));
         vm.OpenLogFolderCommand.Execute(null);
         Assert.Single(host.Shell.Opened);
+    }
+
+    [Fact]
+    public async Task Shows_the_address_the_service_runs_at()
+    {
+        using var host = new TestHost();
+        host.Api.BaseAddress = new Uri("http://127.0.0.1:50123/");
+        var vm = new AboutViewModel(host.Workspace, host.Shell, host.Backend, host.Status, host.Dialogs);
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.Contains(vm.Components, c => c.Label == "Forecasting service" && c.Value == "1.0.0 at http://127.0.0.1:50123/");
     }
 }

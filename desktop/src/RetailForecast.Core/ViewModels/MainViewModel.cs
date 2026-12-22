@@ -183,7 +183,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     {
                         Workspace.ServerSettings = await Workspace.Api.GetServerSettingsAsync(_cts.Token);
                         await Workspace.RefreshDatasetsAsync(_cts.Token);
-                        Status.Info(start.State == BackendState.Started ? "Forecasting service started" : "Connected to the forecasting service");
+                        Status.Info(start.State == BackendState.Started ? start.Message : "Connected to the forecasting service");
                     }
                     catch (ApiException ex)
                     {
