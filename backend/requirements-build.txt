@@ -1,0 +1,2 @@
+# Tools that bundle the service into RetailForecastApi.exe (installer/build.ps1)
+pyinstaller>=6.10

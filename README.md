@@ -93,11 +93,11 @@ No Python or internet connection is needed.
 ### Run from source (developers)
 
 ```bash
-# Forecasting service (Python 3.10+, MySQL 8 running locally)
+# Forecasting service (Python 3.12 or 3.13 for the locked versions, MySQL 8 running locally)
 cd backend
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements-dev.txt -r requirements-llm.txt
+pip install torch --no-deps --index-url https://download.pytorch.org/whl/cpu -c locks/linux.txt   # Windows: locks/windows.txt
+pip install -r requirements-dev.txt -r requirements-llm.txt -c locks/linux.txt
 cp .env.example .env                                  # adjust RSF_DATABASE_URL
 python run_server.py                                  # http://127.0.0.1:8000/docs
 ```

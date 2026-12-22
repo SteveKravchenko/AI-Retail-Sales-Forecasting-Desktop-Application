@@ -67,7 +67,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/locks/windows.txt
 
       - name: Build (warnings are errors)
         run: dotnet build desktop/RetailSalesForecasting.sln -c Release
@@ -83,7 +85,7 @@ jobs:
       - name: Install the forecasting service
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
+          pip install -r backend/requirements.txt -c backend/locks/windows.txt
 
       - name: UI smoke test (open every page in both themes)
         shell: pwsh

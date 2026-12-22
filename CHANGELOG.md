@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The forecasting service's Python packages are locked to exact versions in `backend/locks/` (Windows and Linux).
+  The installer bundled whatever was newest on the day it was built, so a breaking release of Prophet, pandas or
+  PyTorch could reach users without any change in this repository. CI tests the same versions the installer bundles.
+
 ### Fixed
 
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,

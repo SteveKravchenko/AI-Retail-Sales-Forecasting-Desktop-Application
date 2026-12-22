@@ -188,7 +188,7 @@
     },
     {
       "id": "T010",
-      "status": "todo",
+      "status": "done",
       "title": "build(backend): lock the service's package versions",
       "area": "build",
       "priority": 2,
@@ -205,7 +205,8 @@
         "installer/build.ps1",
         ".github/workflows/backend.yml"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-21"
     },
     {
       "id": "T011",

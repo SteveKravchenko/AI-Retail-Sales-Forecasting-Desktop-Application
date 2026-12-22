@@ -4,7 +4,7 @@
 
 | Tool | Version | Used for |
 |---|---|---|
-| Python | 3.10–3.13 | Forecasting service |
+| Python | 3.12 or 3.13 (3.10 and 3.11 without the lock files) | Forecasting service |
 | MySQL | 8.0 | Database (SQLite works for quick experiments and the tests) |
 | .NET SDK | 8.0 | Desktop app. The WPF project builds on Windows; the core library and tests also on Linux and macOS |
 | Inno Setup | 6 | Installer (Windows only) |
@@ -15,8 +15,9 @@
 cd backend
 python -m venv .venv
 . .venv/bin/activate                      # Windows: .venv\Scripts\activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU-only PyTorch is enough
-pip install -r requirements-dev.txt -r requirements-llm.txt
+# CPU-only PyTorch is enough. On Windows use locks/windows.txt instead of locks/linux.txt.
+pip install torch --no-deps --index-url https://download.pytorch.org/whl/cpu -c locks/linux.txt
+pip install -r requirements-dev.txt -r requirements-llm.txt -c locks/linux.txt
 cp .env.example .env                      # then edit RSF_DATABASE_URL
 python run_server.py --port 8000
 ```
@@ -38,6 +39,30 @@ python scripts/download_gpt2.py --output models/gpt2
 Without `torch` and `transformers` the service still works. It uses the keyword lexicon instead of GPT-2.
 
 `scripts/generate_sample_data.py` regenerates `sample-data/historical_sales_data.csv` (deterministic seed).
+
+### Locked package versions
+
+The `requirements*.txt` files name the packages and the oldest versions that work. The exact versions that are
+tested and bundled are in `locks/linux.txt` and `locks/windows.txt`, passed with `-c` as in the setup above:
+Backend CI uses the Linux file, and the installer and the Windows UI smoke test use the Windows file. A new release
+of Prophet, pandas or PyTorch therefore reaches users only through a change to these files.
+
+Both files are made with [uv](https://docs.astral.sh/uv/) from the same requirements, for Python 3.12. The command is
+at the top of each file. To update them:
+
+```bash
+cd backend
+pip install uv
+uv pip compile requirements-dev.txt requirements-llm.txt requirements-build.txt --python-version 3.12 \
+    --python-platform x86_64-manylinux_2_28 --annotation-style line -o locks/linux.txt --upgrade
+uv pip compile requirements-dev.txt requirements-llm.txt requirements-build.txt --python-version 3.12 \
+    --python-platform x86_64-pc-windows-msvc --annotation-style line -o locks/windows.txt --upgrade
+```
+
+`--upgrade` moves every package to its newest version; `--upgrade-package pandas` moves one, and without either
+option uv only adds what a changed requirement needs. Update both files in the same change, so that the versions CI
+tests are the versions the installer bundles. The Linux file also lists the CUDA packages of PyPI's PyTorch; they are
+not installed, because CI and developers take the CPU-only build from the PyTorch index.
 
 ### Tests and linting
 
