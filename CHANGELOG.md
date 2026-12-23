@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Safe database upgrades. The service records the schema version of its database and, when a newer version of the
+  app needs different tables, upgrades the existing database at startup instead of failing on it. Databases made by
+  1.0.0 and 1.1.0, by the service or by `schema.mysql.sql`, are recognised and keep every upload, model and forecast.
+  If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
+  failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
+  version. On a shared MySQL server only one PC upgrades at a time.
+
 ### Fixed
 
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,

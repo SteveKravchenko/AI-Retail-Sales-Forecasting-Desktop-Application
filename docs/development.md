@@ -55,8 +55,9 @@ export RSF_TEST_GPT2_MODEL=gpt2           # or a local folder
 pytest -q
 ```
 
-One MySQL test also creates and drops the `retail_forecast_autocreate` database to check automatic database
-creation. Grant the user rights on it, or that test is skipped.
+The MySQL tests drop every table in the database they are given, so give them one of their own. One MySQL test also
+creates and drops the `retail_forecast_autocreate` database to check automatic database creation. Grant the user
+rights on it, or that test is skipped.
 
 The GPT preprocessor and its chat client are tested against a scripted fake server, so no GPT server or key is
 needed. Three `gpt_live` tests also put real notes, categories and column headers to a real GPT model when one is
@@ -71,6 +72,23 @@ pytest -q -m gpt_live
 ```
 
 On a CPU without a graphics card the three tests take about two minutes with gpt-oss-20b.
+
+### Changing the database schema
+
+Buyers upgrade the app over a database full of their uploads, models and forecasts, so every change to the tables
+comes with a numbered upgrade step in `app/migrations.py`:
+
+1. Change the model in `app/models.py`. A new database gets its tables from the models.
+2. Append a `Migration` with the next version number that makes the same change to an existing database, for
+   example `add_column(conn, "datasets", Column("region", String(40), nullable=False, server_default=""))`. MySQL
+   and SQLite keep the part of a step that ran before an error, so write each step so that it can run again
+   (`add_column` skips a column that is already there), and never drop data that the previous version still reads.
+3. Make the same change in `backend/sql/schema.mysql.sql`.
+
+The service applies the missing steps when it connects and records each one in the `schema_migrations` table.
+`tests/test_migrations.py` builds databases the way 1.0.0 made them (from the frozen DDL in `tests/data`), upgrades
+them, and fails while the result differs from a new database or loses a row. Run it against MySQL as well
+(`RSF_TEST_MYSQL_URL`), since MySQL treats `ALTER TABLE` differently.
 
 ## Desktop app
 

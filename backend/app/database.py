@@ -18,7 +18,7 @@ from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Base
+from .migrations import SchemaUpgradeError, upgrade
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ class Database:
         return self._last_error
 
     def initialize(self, force: bool = False) -> bool:
-        """Create tables if needed. Returns ``True`` when the database is usable."""
+        """Create the tables, or upgrade those of an earlier version. Returns ``True`` when the database is usable."""
         if self._ready:
             return True
         with self._lock:
@@ -113,20 +113,24 @@ class Database:
             self._last_attempt = now
             try:
                 try:
-                    Base.metadata.create_all(self.engine)
+                    version = upgrade(self.engine)
                 except OperationalError as exc:
                     # 1049 = Unknown database
                     if self.dialect == "mysql" and self.auto_create and "1049" in str(exc.orig):
                         log.info("Creating MySQL database for %s", make_url(self.url).database)
                         _ensure_mysql_database(self.url)
                         self.engine.dispose()
-                        Base.metadata.create_all(self.engine)
+                        version = upgrade(self.engine)
                     else:
                         raise
                 self._ready = True
                 self._last_error = None
-                log.info("Database ready (%s)", self.display_name)
+                log.info("Database ready (%s, schema %d)", self.display_name, version)
                 return True
+            except SchemaUpgradeError as exc:
+                self._last_error = str(exc)
+                log.error("Database not usable: %s", exc, exc_info=exc.__cause__)
+                return False
             except SQLAlchemyError as exc:
                 self._last_error = _short_error(exc)
                 log.warning("Database not available: %s", self._last_error)

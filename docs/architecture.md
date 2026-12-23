@@ -77,6 +77,7 @@ backend/app/
     forecast_service.py forecast generation and history
     settings_service.py server-side settings stored in MySQL
   models.py             SQLAlchemy ORM (MySQL 8, also SQLite for tests)
+  migrations.py         numbered schema upgrades for databases made by earlier versions
 ```
 
 ### Upload pipeline
@@ -214,9 +215,21 @@ erDiagram
 | `trained_models` | Serialised model, parameters, metrics (incl. candidates and baseline), regressor profile |
 | `forecasts` / `forecast_points` | Forecast header (period, horizon, total, accuracy) and one row per month with bounds |
 | `app_settings` | Server-side settings (GPT preprocessing on/off, defaults) as key/value pairs |
+| `schema_migrations` | One row per schema version the database has been brought to, with the time it happened |
 
-Deleting a dataset cascades to its records, monthly series, models and forecasts. The SQLAlchemy models create the
-schema automatically. `backend/sql/schema.mysql.sql` is the same schema as hand-written DDL.
+Deleting a dataset cascades to its records, monthly series, models and forecasts. `backend/sql/schema.mysql.sql` is
+the same schema as hand-written DDL.
+
+When the service connects, `migrations.upgrade` brings the database to the schema this version needs:
+
+- an empty database gets the tables from the SQLAlchemy models, and every version is recorded;
+- a database with the tables but no recorded version was made by 1.0.0 or 1.1.0 (or by `schema.mysql.sql`) and is at
+  schema 1;
+- the steps it is missing run in order, each recorded once it has finished. Until they have all run, the service
+  answers 503 and `/health` reports the database as not connected, with the step that failed and why;
+- a database that a newer version already upgraded is not touched, and the error says to install that version.
+
+On MySQL the upgrade holds a named lock (`GET_LOCK`), so two PCs that share a server never upgrade it at the same time.
 
 ## Error handling
 
