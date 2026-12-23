@@ -154,31 +154,44 @@ Returns `201`:
 {
   "id": 1,
   "dataset_id": 1,
-  "scope": "",
+  "scope": "Electronics",
   "engine": "prophet",
   "status": "trained",
   "use_llm_features": true,
   "metrics": {
-    "accuracy": 97.36, "mape": 2.645, "smape": 2.594, "mae": 713.491, "rmse": 829.16,
+    "accuracy": 96.76, "mape": 3.236, "smape": 3.157, "mae": 118.589, "rmse": 137.67,
     "holdout_months": 6,
-    "baseline": { "accuracy": 96.53, "mape": 3.465, "mae": 964.44, "rmse": 1126.98, "smape": 3.38 },
-    "llm_improvement_pct": 23.67,
+    "accuracy_on_unseen_months": true,
+    "selection_windows": 3,
     "candidates": [
-      { "seasonality_mode": "additive", "use_llm_features": true, "mape": 4.185, "smape": 4.278 },
-      { "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 2.645, "smape": 2.594 },
-      { "seasonality_mode": "additive", "use_llm_features": false, "mape": 4.485, "smape": 4.568 },
-      { "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 3.465, "smape": 3.38 }
+      { "seasonality_mode": "additive", "use_llm_features": true, "mape": 12.143, "smape": 11.373 },
+      { "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 6.665, "smape": 6.398 },
+      { "seasonality_mode": "additive", "use_llm_features": false, "mape": 11.17, "smape": 10.355 },
+      { "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 9.201, "smape": 8.878 }
     ],
+    "baseline": { "accuracy": 90.8, "mape": 9.201, "mae": 245.385, "rmse": 276.581, "smape": 8.878 },
+    "llm_improvement_pct": 27.56,
     "regressors": ["promo_intensity", "disruption_intensity"]
   },
   "params": { "seasonality_mode": "multiplicative", "interval_width": 0.8, "holdout_months": 6, "...": "..." },
   "training_start": "2021-01-01",
   "training_end": "2024-12-01",
   "training_months": 48,
-  "duration_ms": 921,
+  "duration_ms": 1310,
   "warnings": []
 }
 ```
+
+The configurations in `candidates` are compared on `selection_windows` periods of `holdout_months` months each, the
+ones just before the last `holdout_months` months; their `mape` and `smape` are averages over those periods, and so
+are `baseline` (the best configuration without store-note events) and `llm_improvement_pct`. The error measures at the
+top of `metrics` (`accuracy`, `mape`, `smape`, `mae`, `rmse`) are those of the selected configuration on the last
+`holdout_months` months, which played no part in choosing it, so `accuracy_on_unseen_months` is `true`. When the
+history is too short for a comparison period with a year of history before it, the configurations are compared on the
+last months themselves: `selection_windows` is `0`, `accuracy_on_unseen_months` is `false` and `warnings` says the
+accuracy is likely optimistic. With a single configuration (fixed seasonality, no events) there is nothing to choose:
+`selection_windows` is `0` and the accuracy still comes from the last months. Models trained by earlier versions have
+neither field; their candidates were compared on the last months.
 
 A last month whose sales stop well before it ends is left out: `training_end` is then the month before, and `warnings`
 says which month was left out and why. Likewise, a first month whose sales start well after it begins is left out, and

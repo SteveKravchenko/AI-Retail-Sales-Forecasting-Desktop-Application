@@ -93,6 +93,11 @@ public sealed partial class TrainModelViewModel : PageViewModel
     [ObservableProperty]
     private string _llmBenefitText = string.Empty;
 
+    private const string HoldoutComparison = "Configurations compared on the hold-out months";
+
+    [ObservableProperty]
+    private string _candidatesTitle = HoldoutComparison;
+
     [ObservableProperty]
     private bool _llmImproved;
 
@@ -249,8 +254,16 @@ public sealed partial class TrainModelViewModel : PageViewModel
     {
         Result = model;
         var m = model.Metrics;
+        // The configurations are compared on earlier months, and the accuracy comes from the last months, which
+        // played no part in the choice. Short histories (and older models) compare on the last months themselves.
+        var earlierMonths = m.SelectionWindows is > 0 ? m.SelectionWindows.Value * m.HoldoutMonths : 0;
         Metrics.Clear();
-        Metrics.Add(new MetricTile("Accuracy", Format.Percent(m.Accuracy), $"on the last {m.HoldoutMonths} months"));
+        Metrics.Add(new MetricTile(
+            "Accuracy",
+            Format.Percent(m.Accuracy),
+            m.AccuracyOnUnseenMonths == false
+                ? $"on the last {m.HoldoutMonths} months, also used to choose"
+                : $"on the last {m.HoldoutMonths} months"));
         Metrics.Add(new MetricTile("MAPE", Format.Percent(m.Mape, 2), "mean absolute % error"));
         Metrics.Add(new MetricTile("MAE", m.Mae is null ? "–" : Format.Units(m.Mae.Value), "units per month"));
         Metrics.Add(new MetricTile("RMSE", m.Rmse is null ? "–" : Format.Units(m.Rmse.Value), "units per month"));
@@ -259,12 +272,21 @@ public sealed partial class TrainModelViewModel : PageViewModel
         ResultHeadline = $"{Format.EngineLabel(model.Engine)} · {mode} seasonality · {model.TrainingMonths} months "
             + $"({Format.DateRange(model.TrainingStart, model.TrainingEnd)}) · {Format.ScopeLabel(model.Scope)}";
 
+        CandidatesTitle = earlierMonths > 0 ? $"Configurations compared on {earlierMonths} earlier months" : HoldoutComparison;
+
         if (m.Baseline is { } baseline && m.LlmImprovementPct is { } improvement)
         {
+            // The baseline was measured on the comparison months, so compare it with the chosen model there too.
+            var chosen = m.Candidates?.FirstOrDefault(c =>
+                c.SeasonalityMode == model.Params.SeasonalityMode && c.UseLlmFeatures == model.UseLlmFeatures);
+            var bestWithEvents = m.Candidates?.Where(c => c.UseLlmFeatures).Select(c => c.Mape).Min();
+            var error = earlierMonths > 0 ? $"error on {earlierMonths} earlier months" : "hold-out error";
             LlmImproved = model.UseLlmFeatures && improvement > 0;
             LlmBenefitText = LlmImproved
-                ? $"Events from the store notes reduced the hold-out error by {improvement:0.#}% (MAPE {Format.Percent(m.Mape, 2)} vs {Format.Percent(baseline.Mape, 2)} without them)."
-                : $"Events from the store notes did not improve accuracy for this series (best MAPE with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only.";
+                ? $"Events from the store notes reduced the {error} by {improvement:0.#}% (MAPE {Format.Percent(chosen?.Mape ?? m.Mape, 2)} vs {Format.Percent(baseline.Mape, 2)} without them)."
+                : earlierMonths > 0
+                    ? $"Events from the store notes did not improve accuracy on {earlierMonths} earlier months (best MAPE {Format.Percent(bestWithEvents, 2)} with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only."
+                    : $"Events from the store notes did not improve accuracy for this series (best MAPE with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only.";
         }
         else
         {

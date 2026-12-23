@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Training reports an accuracy you can rely on. The configurations used to be scored on the last hold-out months and
+  the best of them shown, so the number was flattered by the choice. Now they are compared on up to three periods
+  before those months, and the chosen one is measured on the last months, which played no part in choosing it. On the
+  sample data the all-products model now reports 96.5% accuracy instead of 97.4%, and keeps the store-note events out,
+  because they did not help on the earlier periods; five of the six categories still use them. The Train Model page
+  says which months chose the model, and with less than about a year and a half of history, when the last months
+  have to be used for both, the Accuracy tile says so. Training takes up to twice as long.
+
 ### Fixed
 
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,
