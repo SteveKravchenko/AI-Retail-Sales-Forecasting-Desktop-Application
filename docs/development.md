@@ -130,6 +130,13 @@ RSF_TEST_PYTHON=/path/to/backend/.venv/bin/python RSF_TEST_GPT_BASE_URL=http://l
 | | Windows | build (warnings are errors), tests, self-contained publish, UI smoke test: starts the service on SQLite, uploads the sample CSV, runs `RetailSalesForecasting.exe --capture` and requires all 14 screenshots. The screenshots are uploaded as an artifact |
 | `release.yml` | Windows, on `v*` tags | builds the installer with `installer/build.ps1` and publishes a GitHub release |
 
+The test workflows can only read the repository (`permissions: contents: read`); only the release workflow may write,
+to publish the release.
+
+Every Monday, Dependabot ([`.github/dependabot.yml`](../.github/dependabot.yml)) proposes updates for the GitHub
+Actions, the Python packages in `backend/` and the NuGet packages in `desktop/`. Minor and patch updates of each come
+together in one pull request; each major update comes in its own, so it can be judged on its own.
+
 ## Daily autopilot
 
 A scheduled Claude run takes tasks from [`.autopilot/plan.json`](../.autopilot/plan.json), opens a pull request for each
