@@ -8,12 +8,14 @@ from app.services import forecasting
 from app.services.forecasting import (
     ForecastingError,
     TrainingOptions,
+    backtest,
     complete_monthly,
     compute_metrics,
     find_unfinished_first_month,
     find_unfinished_month,
     predict,
     regressor_profile,
+    selection_windows,
     train,
 )
 
@@ -207,12 +209,23 @@ def test_train_and_predict_round_trip(engine):
         assert (out["yhat_lower"] <= out["yhat"]).all() and (out["yhat"] <= out["yhat_upper"]).all()
 
 
+def _selected(result) -> dict:
+    """The candidate that was chosen, with its errors on the months the candidates were compared on."""
+    (chosen,) = [
+        c
+        for c in result.metrics["candidates"]
+        if c["seasonality_mode"] == result.params["seasonality_mode"]
+        and c["use_llm_features"] == bool(result.regressors)
+    ]
+    return chosen
+
+
 def test_llm_regressors_improve_accuracy_when_events_drive_sales():
     hist = synthetic_history(60, seed=0, promo_effect=0.8, disruptions=True)
     with_llm = train(hist, TrainingOptions(use_llm_features=True))
     assert with_llm.regressors == ["promo_intensity", "disruption_intensity"]
     assert "baseline" in with_llm.metrics
-    assert with_llm.metrics["mape"] < with_llm.metrics["baseline"]["mape"]
+    assert _selected(with_llm)["mape"] < with_llm.metrics["baseline"]["mape"]
     assert with_llm.metrics["llm_improvement_pct"] > 0
     assert not with_llm.warnings
 
@@ -222,8 +235,8 @@ def test_model_selection_never_worse_than_baseline():
         result = train(synthetic_history(60, seed=seed, promo_effect=0.8, disruptions=True), TrainingOptions())
         metrics = result.metrics
         assert len(metrics["candidates"]) == 4  # 2 seasonality modes x with/without GPT-2 features
-        assert metrics["mape"] <= metrics["baseline"]["mape"]
-        assert metrics["mape"] == min(c["mape"] for c in metrics["candidates"])
+        assert _selected(result)["mape"] <= metrics["baseline"]["mape"]
+        assert _selected(result)["mape"] == min(c["mape"] for c in metrics["candidates"])
         assert result.params["requested_seasonality_mode"] == "auto"
         assert result.params["seasonality_mode"] in {"additive", "multiplicative"}
         if not result.regressors:
@@ -282,3 +295,64 @@ def test_multiplicative_seasonality_option():
     assert result.params["seasonality_mode"] == "multiplicative"
     out = predict(result.payload, result.regressor_profile, "2023-01-01", 6)
     assert len(out) == 6
+
+
+@pytest.mark.parametrize(
+    ("months", "holdout", "ends"),
+    [(48, 6, [42, 36, 30]), (36, 6, [30, 24, 18]), (24, 4, [20, 16]), (18, 3, [15]), (14, 2, []), (8, 1, [])],
+)
+def test_selection_windows_come_before_the_last_months(months, holdout, ends):
+    assert selection_windows(months, holdout) == ends
+
+
+def test_the_last_months_play_no_part_in_choosing_the_configuration():
+    hist = synthetic_history(48, seed=1, promo_effect=0.8, disruptions=True)
+    shocked = hist.copy()
+    shocked.loc[shocked.index[-6:], "y"] *= 1.6  # the last six months look nothing like the rest
+
+    usual, after_shock = train(hist, TrainingOptions()), train(shocked, TrainingOptions())
+
+    for key in ("candidates", "baseline", "llm_improvement_pct", "selection_windows"):
+        assert usual.metrics[key] == after_shock.metrics[key], key
+    assert usual.params["seasonality_mode"] == after_shock.params["seasonality_mode"]
+    assert usual.regressors == after_shock.regressors
+    assert usual.metrics["selection_windows"] == 3
+    assert usual.metrics["accuracy_on_unseen_months"] is True
+    # Only the reported accuracy, which comes from those months, sees the shock.
+    assert after_shock.metrics["mape"] > usual.metrics["mape"] + 20
+
+
+def test_reported_accuracy_is_the_chosen_configuration_on_the_last_months():
+    hist = synthetic_history(48, seed=4, promo_effect=0.8, disruptions=True)
+    result = train(hist, TrainingOptions())
+
+    chosen = TrainingOptions(
+        seasonality_mode=result.params["seasonality_mode"], use_llm_features=bool(result.regressors)
+    )
+    on_last_months = backtest(complete_monthly(hist), chosen, result.metrics["holdout_months"])
+    assert {k: result.metrics[k] for k in ("mape", "smape", "mae", "rmse", "accuracy")} == {
+        k: on_last_months[k] for k in ("mape", "smape", "mae", "rmse", "accuracy")
+    }
+
+
+def test_short_history_says_its_accuracy_is_optimistic():
+    result = train(synthetic_history(14, promo_effect=0.8), TrainingOptions())
+
+    assert result.metrics["accuracy_on_unseen_months"] is False
+    assert result.metrics["selection_windows"] == 0
+    assert result.metrics["mape"] == _selected(result)["mape"]
+    assert any("too short to keep the last 2 months out of choosing" in w for w in result.warnings)
+
+
+def test_a_single_configuration_is_scored_on_the_last_months_without_a_choice():
+    hist = synthetic_history(48)
+    result = train(hist, TrainingOptions(seasonality_mode="multiplicative", use_llm_features=False))
+
+    assert result.metrics["accuracy_on_unseen_months"] is True
+    assert result.metrics["selection_windows"] == 0
+    assert len(result.metrics["candidates"]) == 1
+    expected = backtest(
+        complete_monthly(hist), TrainingOptions(seasonality_mode="multiplicative", use_llm_features=False), 6
+    )
+    assert result.metrics["mape"] == expected["mape"]
+    assert not any("too short" in w for w in result.warnings)

@@ -108,7 +108,7 @@
                 <Border Style="{StaticResource Card}" Padding="0" Margin="0,16,14,0"
                         Visibility="{Binding Candidates.Count, Converter={StaticResource HasValueToVisibility}}">
                     <StackPanel>
-                        <TextBlock Text="Configurations compared on the hold-out months" Style="{StaticResource Text.CardTitle}" Margin="22,18,22,12" />
+                        <TextBlock Text="{Binding CandidatesTitle}" Style="{StaticResource Text.CardTitle}" Margin="22,18,22,12" />
                         <DataGrid Style="{StaticResource Table}" ItemsSource="{Binding Candidates}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Configuration" Binding="{Binding Configuration}" Width="3*" />

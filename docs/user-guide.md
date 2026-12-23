@@ -133,15 +133,20 @@ dataset together with its models and forecasts.
 | Test on last | How many recent months are held back to measure accuracy. Automatic uses up to 6 |
 | Use events from the store notes | Adds the monthly promotion and disruption intensities from store notes as model inputs |
 
-**Train Model** back-tests every configuration on the held-back months, then retrains the best one on all data
-except an [unfinished first or last month](#preparing-your-csv).
+**Train Model** back-tests every configuration on up to three periods just before the held-back months and keeps the
+one with the lowest average error. It then measures that one on the held-back months, which played no part in
+choosing it, and retrains it on all data except an [unfinished first or last month](#preparing-your-csv).
 The results show:
 
 - **Accuracy** (100% − MAPE), **MAPE** (mean absolute percentage error), **MAE** and **RMSE** on the hold-out
-  months. MAE and RMSE are in units per month;
-- **Store-note events impact:** how much the event features reduced the error compared with the best model
-  without them. If they did not help for your data, the app says so and uses sales history only;
-- **Configurations compared:** each candidate and its MAPE, with the selected one marked;
+  months. MAE and RMSE are in units per month. Because those months were kept out of the choice, these numbers are a
+  fair guide to the error of the coming months. With less than about a year and a half of history there is not
+  enough to keep them apart: the Accuracy tile then says the months were also used to choose, and the result is
+  likely better than you will see;
+- **Store-note events impact:** how much the event features reduced the error on the earlier periods compared with
+  the best model without them. If they did not help for your data, the app says so and uses sales history only;
+- **Configurations compared:** each candidate and its average MAPE on the earlier periods, with the selected one
+  marked;
 - **Saved models:** earlier models for the dataset, which can be deleted.
 
 Forecasts always use the newest model for the chosen dataset and products.
