@@ -248,7 +248,7 @@
     },
     {
       "id": "T013",
-      "status": "todo",
+      "status": "done",
       "title": "feat(forecast): report accuracy on months not used to choose the model",
       "area": "forecasting",
       "priority": 2,
@@ -265,7 +265,8 @@
         "backend/tests/test_forecasting.py",
         "docs/architecture.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-22"
     },
     {
       "id": "T014",
@@ -447,6 +448,23 @@
       ],
       "dependsOn": [],
       "doneOn": "2026-12-21"
+    },
+    {
+      "id": "T023",
+      "status": "todo",
+      "title": "test(backend): skip the MySQL auto-create test when the user may not create databases",
+      "area": "tests",
+      "priority": 3,
+      "risk": "low",
+      "why": "docs/development.md says test_mysql_database_is_created_automatically is skipped when the MySQL user has no rights on retail_forecast_autocreate, but it fails instead: the DROP DATABASE in its finally block raises error 1044 again after the skip. Confirmed on 2026-12-22 with MySQL 8.0.46 and a user granted only retail_forecast_test, as the CI service container creates it. Anyone running the MySQL suite locally without the extra grant sees a red test that is not a bug.",
+      "accept": [
+        "With a user that may not create databases the test is reported as skipped, with the reason",
+        "With the grant (as in CI) it still creates, checks and drops the database"
+      ],
+      "files": [
+        "backend/tests/test_database.py"
+      ],
+      "dependsOn": []
     }
   ]
 }

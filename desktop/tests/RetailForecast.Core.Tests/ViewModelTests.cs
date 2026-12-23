@@ -372,6 +372,49 @@ public class TrainModelViewModelTests
         vm.ShowResult(model with { Metrics = model.Metrics with { Baseline = null, LlmImprovementPct = null }, Params = model.Params with { LlmFeaturesRequested = false } });
         Assert.Contains("switched off", vm.LlmBenefitText);
     }
+
+    [Fact]
+    public void Says_which_months_chose_the_model_and_which_measured_its_accuracy()
+    {
+        using var host = new TestHost();
+        var vm = new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs);
+        var model = Fixtures.Model;
+
+        // A model from an earlier version: everything was measured on the hold-out months.
+        vm.ShowResult(model);
+        Assert.Equal("Configurations compared on the hold-out months", vm.CandidatesTitle);
+        Assert.Contains("reduced the hold-out error by 23.7%", vm.LlmBenefitText);
+        Assert.Equal("on the last 6 months", vm.Metrics.Single(t => t.Label == "Accuracy").Caption);
+
+        // Chosen on three earlier windows of 6 months, measured on the last 6 months.
+        var metrics = JsonSerializer.Deserialize<ModelMetrics>(
+            """
+            {"holdout_months": 6, "mape": 3.1, "smape": 3.0, "mae": 800.0, "rmse": 900.0, "accuracy": 96.9,
+             "baseline": {"mape": 3.465, "smape": 3.38, "mae": 964.44, "rmse": 1126.98, "accuracy": 96.53},
+             "llm_improvement_pct": 23.67, "regressors": ["promo_intensity"],
+             "candidates": [{"seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 2.5, "smape": 2.4},
+                            {"seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 3.465, "smape": 3.38}],
+             "selection_windows": 3, "accuracy_on_unseen_months": true}
+            """,
+            ForecastApiClient.JsonOptions)!;
+        Assert.Equal(3, metrics.SelectionWindows);
+        Assert.True(metrics.AccuracyOnUnseenMonths);
+
+        vm.ShowResult(model with { Metrics = metrics });
+        Assert.Equal("Configurations compared on 18 earlier months", vm.CandidatesTitle);
+        Assert.Equal("96.9%", vm.Metrics.Single(t => t.Label == "Accuracy").Value);
+        Assert.Equal("on the last 6 months", vm.Metrics.Single(t => t.Label == "Accuracy").Caption);
+        Assert.True(vm.LlmImproved);
+        Assert.Contains("reduced the error on 18 earlier months by 23.7% (MAPE 2.50% vs", vm.LlmBenefitText);
+
+        vm.ShowResult(model with { UseLlmFeatures = false, Metrics = metrics with { LlmImprovementPct = -5.3 } });
+        Assert.Contains("did not improve accuracy on 18 earlier months (best MAPE 2.50% with them", vm.LlmBenefitText);
+
+        // Too little history to keep the last months out of the choice.
+        vm.ShowResult(model with { Metrics = metrics with { SelectionWindows = 0, AccuracyOnUnseenMonths = false } });
+        Assert.Equal("Configurations compared on the hold-out months", vm.CandidatesTitle);
+        Assert.Equal("on the last 6 months, also used to choose", vm.Metrics.Single(t => t.Label == "Accuracy").Caption);
+    }
 }
 
 public class ForecastViewModelTests

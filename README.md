@@ -13,7 +13,7 @@ forecasting model and get 3-, 6- or 12-month predictions as a chart and a table,
 |---|---|
 | **Desktop client** | C# / .NET 8 WPF, MVVM (CommunityToolkit.Mvvm), OxyPlot charts, light and dark themes |
 | **Forecasting service** | Python / FastAPI, started automatically by the desktop app |
-| **Forecasting** | Prophet with automatic model selection on a hold-out window |
+| **Forecasting** | Prophet with automatic model selection on rolling back-tests, and accuracy measured on months the selection never saw |
 | **Preprocessing** | GPT: column detection, category clean-up and store-note events. GPT-2 is built in; gpt-oss or the latest OpenAI GPT models can be chosen in Settings |
 | **Storage** | MySQL 8 (datasets, monthly series, trained models, forecast history) |
 
@@ -41,10 +41,11 @@ Version 1.1.0 (19 December 2026) is the latest version. The [changelog](CHANGELO
    classifies free-text store notes as *promotion*, *disruption*, *holiday* or *other*. Monthly promotion and
    disruption intensities become extra regressors for the forecasting model. GPT-2 is built in and works offline;
    newer GPT models can be chosen in Settings (see [GPT models](#gpt-models)).
-3. **Train Model.** Prophet is back-tested on the most recent months in several configurations: additive or
-   multiplicative seasonality, each with and without the store-note events. The most accurate one is kept. The
-   page shows accuracy, MAPE, MAE and RMSE, and how much the events reduced the error. On the sample data
-   they cut the hold-out MAPE from 3.47% to 2.65%.
+3. **Train Model.** Prophet is back-tested in several configurations: additive or multiplicative seasonality, each
+   with and without the store-note events. The most accurate one on the periods before the last months is kept, and
+   its accuracy, MAPE, MAE and RMSE are measured on the last months, which played no part in the choice. The page
+   also shows how much the events reduced the error. On the sample data they lower it in five of the six categories
+   (Electronics by 27.6%), and the all-products model is 96.5% accurate on the last six months.
 4. **Generate Forecast.** Choose a start month and a duration of 3, 6 or 12 months, for all products or one
    category. You get a chart of history and forecast, a month-by-month table with prediction intervals (80% by default), and
    one-click export.

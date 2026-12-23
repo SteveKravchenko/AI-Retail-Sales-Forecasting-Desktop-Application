@@ -123,7 +123,10 @@ public sealed record ModelMetrics(
     ErrorMetrics? Baseline,
     double? LlmImprovementPct,
     IReadOnlyList<string>? Regressors,
-    IReadOnlyList<CandidateMetrics>? Candidates);
+    IReadOnlyList<CandidateMetrics>? Candidates,
+    // Models trained by earlier versions have neither: their candidates were compared on the hold-out months.
+    int? SelectionWindows = null,
+    bool? AccuracyOnUnseenMonths = null);
 
 public sealed record ModelParams(
     string? SeasonalityMode,
