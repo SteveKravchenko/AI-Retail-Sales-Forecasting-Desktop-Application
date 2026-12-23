@@ -153,14 +153,15 @@ for one on pasta sauces" (*promotion*) correctly; GPT-2 does not.
 
 ```mermaid
 flowchart LR
-    S["Monthly series<br/>(gaps filled with 0,<br/>unfinished first and last<br/>months left out)"] --> H["Split: train / hold-out<br/>(last ≤ 6 months)"]
+    S["Monthly series<br/>(gaps filled with 0,<br/>unfinished first and last<br/>months left out)"] --> H["Set aside the hold-out<br/>(last ≤ 6 months)"]
     H --> C1["additive"]
     H --> C2["multiplicative"]
     H --> C3["additive + event regressors"]
     H --> C4["multiplicative + event regressors"]
-    C1 & C2 & C3 & C4 --> M["Score each on hold-out (MAPE)"]
+    C1 & C2 & C3 & C4 --> M["Average MAPE on up to 3<br/>rolling windows before it"]
     M --> B["Best configuration"]
-    B --> R["Refit on full history → trained_models"]
+    B --> A["Score it on the hold-out<br/>→ reported accuracy"]
+    A --> R["Refit on full history → trained_models"]
 ```
 
 - Exports are often made mid-month. `find_unfinished_month` compares the last month with the six before it and leaves it
@@ -174,17 +175,28 @@ flowchart LR
 - Each candidate is a Prophet model with yearly seasonality (fewer Fourier terms, or none, for short histories), no
   weekly or daily seasonality, and changepoint prior 0.05. With the store-note events on, the
   two intensities are added as extra regressors.
-- Every candidate is scored on the same hold-out window. The lowest MAPE wins, and event features win ties.
-  The best configuration *without* event features is stored as the `baseline`, so the app can show how much the
-  preprocessing helped (`llm_improvement_pct`).
+- The last hold-out months (up to 6) are set aside first. The candidates are back-tested on up to three rolling windows
+  of the same length just before them, each with at least a year of history to train on, and the lowest average MAPE
+  wins (event features win ties). The best configuration *without* event features is stored as the `baseline`, so the
+  app can show how much the preprocessing helped on those windows (`llm_improvement_pct`).
+- The winner is then fitted on everything before the hold-out and scored on it. That is the reported accuracy, MAPE,
+  MAE and RMSE: the hold-out months played no part in the choice, so picking the best of four does not flatter the
+  number. Scoring every candidate on the hold-out and reporting the best, as version 1.1 did, made accuracy look
+  better than buyers would see. With less history than one rolling window needs (about 18 months by default), the
+  candidates are compared on the hold-out itself, `accuracy_on_unseen_months` is false and a warning says so.
+- The back-tests are independent, so they run on four threads; most of their time is spent waiting for CmdStan.
+  They skip Prophet's prediction intervals, which they do not use.
 - For future months, `promo_intensity` follows each calendar month's historical average, because promotions are
   largely seasonal and planned. `disruption_intensity` is assumed to be zero.
 - The fitted model is serialised with `prophet.serialize.model_to_json` and stored in MySQL, so forecasts need no
   retraining. If Prophet cannot fit a series, a small seasonal-trend regression is used instead and a warning is
   recorded.
 
-On the sample data, the selected model (multiplicative + event features) reaches a hold-out MAPE of 2.65%, against
-3.47% for the best model without them: a 23.7% lower error.
+On the sample data the event features lower the back-tested error in five of the six categories, for example by 27.6%
+for Electronics, whose model reaches a MAPE of 3.24% on the hold-out. For all products together they do not (3.65%
+with them against 3.47% without), so that model is multiplicative without them and reaches a MAPE of 3.47% (96.5%
+accuracy) on the hold-out. Training on the sample data takes about 1.3 s on two CPU cores, against about 0.9 s when
+every candidate was scored on the hold-out.
 
 ### Forecasting
 

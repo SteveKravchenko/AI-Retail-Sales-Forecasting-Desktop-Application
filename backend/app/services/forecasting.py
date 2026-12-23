@@ -23,7 +23,8 @@ import logging
 import math
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from datetime import date
 from statistics import NormalDist
 
@@ -63,6 +64,7 @@ class TrainingOptions:
     changepoint_prior_scale: float = 0.05
     interval_width: float = 0.8
     engine: str = "auto"  # "auto" | "prophet" | "seasonal_trend"
+    intervals: bool = True  # False for back-tests, which only score the point forecast
 
 
 @dataclass
@@ -280,7 +282,7 @@ class ProphetEngine:
             seasonality_mode=self.options.seasonality_mode,
             changepoint_prior_scale=self.options.changepoint_prior_scale,
             interval_width=self.options.interval_width,
-            uncertainty_samples=300,
+            uncertainty_samples=300 if self.options.intervals else 0,
         )
         for reg in regressors:
             model.add_regressor(reg, mode=self.options.seasonality_mode)
@@ -293,6 +295,8 @@ class ProphetEngine:
         if self.model is None:
             raise ForecastingError("Model has not been fitted.")
         out = self.model.predict(frame[["ds", *self.regressors]])
+        if "yhat_lower" not in out:  # fitted without intervals for a back-test
+            out["yhat_lower"] = out["yhat_upper"] = out["yhat"]
         return out[["ds", "yhat", "yhat_lower", "yhat_upper"]]
 
     def to_payload(self) -> str:
@@ -419,8 +423,30 @@ def default_holdout(n: int) -> int:
     return int(min(6, max(1, n // 5)))
 
 
+# The configurations are compared on up to this many windows of hold-out length before the last hold-out months...
+MAX_SELECTION_WINDOWS = 3
+# ...each with at least a year of history before it, so every comparison sees a full season.
+MIN_SELECTION_TRAINING_MONTHS = 12
+BACKTEST_THREADS = 4
+
+
+def selection_windows(n: int, holdout: int) -> list[int]:
+    """Where the windows that choose the configuration end (exclusive row positions), latest first.
+
+    Each window is *holdout* months long and ends where the next one starts. The last *holdout* months of the series
+    are never in one, so the chosen configuration can be scored on months that played no part in choosing it.
+    """
+    ends: list[int] = []
+    end = n - holdout
+    while len(ends) < MAX_SELECTION_WINDOWS and end - holdout >= MIN_SELECTION_TRAINING_MONTHS:
+        ends.append(end)
+        end -= holdout
+    return ends
+
+
 def backtest(history: pd.DataFrame, options: TrainingOptions, holdout: int) -> dict:
     """Fit on all but the last *holdout* months and score on those months."""
+    options = replace(options, intervals=False)
     train, test = history.iloc[:-holdout], history.iloc[-holdout:]
     regs = active_regressors(train, options.use_llm_features)
     warnings: list[str] = []
@@ -439,15 +465,34 @@ def _error(metrics: dict) -> float:
     return float(value)
 
 
+ERROR_KEYS = ("mape", "smape", "mae", "rmse", "accuracy")
+
+
+def _mean_metrics(results: list[dict]) -> dict:
+    """The average of each error measure over several windows (MAPE over the windows that have one)."""
+    mean: dict = {}
+    for key in ERROR_KEYS:
+        values = [r[key] for r in results if r.get(key) is not None]
+        mean[key] = round(float(np.mean(values)), 2 if key == "accuracy" else 3) if values else None
+    mean["error"] = float(np.mean([_error(r) for r in results]))
+    return mean
+
+
 def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) -> TrainingResult:
     """Train a model on a monthly series with columns ``ds``, ``y`` and optional regressors.
 
     Model selection: every candidate configuration (seasonality mode x with /
-    without the event regressors from store notes) is back-tested on the same
-    hold-out window and the most accurate one is refitted on the full history.
-    The reported metrics are those of the selected configuration; ``baseline``
-    holds the best configuration *without* event features so the benefit of
-    the LLM preprocessing is always visible.
+    without the event regressors from store notes) is back-tested on up to
+    three rolling windows *before* the last hold-out months, and the one with
+    the lowest average error is refitted on the full history. ``candidates``,
+    ``baseline`` (the best configuration *without* event features) and
+    ``llm_improvement_pct`` describe that comparison.
+
+    The reported error measures and accuracy come from the last hold-out
+    months, which played no part in the choice, so they are not flattered by
+    picking the best of several (``accuracy_on_unseen_months`` is true). When
+    the history is too short for that, the configurations are compared on the
+    last hold-out months themselves, as before, and the flag is false.
     """
     started = time.perf_counter()
     if history.empty:
@@ -468,20 +513,51 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     metrics: dict = {"holdout_months": holdout}
 
     if n - holdout >= 3:
+        configurations = [(mode, use_llm) for use_llm in llm_choices for mode in modes]
+        # One configuration needs no choosing; otherwise choose on earlier windows when the history has room.
+        windows = selection_windows(n, holdout) if len(configurations) > 1 else []
+        unseen = bool(windows) or len(configurations) == 1
+        windows = windows or [n]  # too short: compare on the last hold-out months themselves
+
+        configured = {
+            (mode, use_llm): TrainingOptions(
+                **{**options.__dict__, "seasonality_mode": mode, "use_llm_features": use_llm}
+            )
+            for mode, use_llm in configurations
+        }
+        jobs = [(configuration, end) for configuration in configurations for end in windows]
+        # The back-tests are independent and mostly wait for CmdStan, so they run side by side, as in Prophet's own
+        # cross-validation with parallel="threads".
+        with ThreadPoolExecutor(max_workers=min(BACKTEST_THREADS, len(jobs))) as pool:
+            scores = list(pool.map(lambda job: backtest(history.iloc[: job[1]], configured[job[0]], holdout), jobs))
+
         candidates = []
-        for use_llm in llm_choices:
-            for mode in modes:
-                candidate = TrainingOptions(
-                    **{**options.__dict__, "seasonality_mode": mode, "use_llm_features": use_llm}
-                )
-                result = backtest(history, candidate, holdout)
-                if use_llm and not result["regressors"]:
-                    continue  # regressors constant inside the training window
-                candidates.append({"seasonality_mode": mode, "use_llm_features": use_llm, **result})
-        best = min(candidates, key=lambda c: (_error(c), not c["use_llm_features"]))
+        for mode, use_llm in configurations:
+            results = [
+                score
+                for (configuration, _), score in zip(jobs, scores, strict=True)
+                if configuration == (mode, use_llm)
+            ]
+            if use_llm and not any(r["regressors"] for r in results):
+                continue  # regressors constant inside every training window
+            candidates.append({"seasonality_mode": mode, "use_llm_features": use_llm, **_mean_metrics(results)})
+        best = min(candidates, key=lambda c: (c["error"], not c["use_llm_features"]))
         chosen_mode, chosen_llm = best["seasonality_mode"], best["use_llm_features"]
-        keys = ("mape", "smape", "mae", "rmse", "accuracy")
-        metrics.update({k: best[k] for k in keys})
+
+        if unseen:
+            chosen = TrainingOptions(
+                **{**options.__dict__, "seasonality_mode": chosen_mode, "use_llm_features": chosen_llm}
+            )
+            checked = best if windows == [n] else backtest(history, chosen, holdout)
+            metrics.update({k: checked[k] for k in ERROR_KEYS})
+        else:
+            metrics.update({k: best[k] for k in ERROR_KEYS})
+            warnings.append(
+                f"The history is too short to keep the last {holdout} months out of choosing the model, so its "
+                "accuracy was measured on the same months it was chosen on and is likely better than you will see."
+            )
+        metrics["accuracy_on_unseen_months"] = unseen
+        metrics["selection_windows"] = len(windows) if windows != [n] else 0
         metrics["candidates"] = [
             {
                 "seasonality_mode": c["seasonality_mode"],
@@ -494,15 +570,15 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
         with_llm = [c for c in candidates if c["use_llm_features"]]
         without = [c for c in candidates if not c["use_llm_features"]]
         if with_llm and without:
-            base = min(without, key=_error)
-            llm_best = min(with_llm, key=_error)
-            metrics["baseline"] = {k: base[k] for k in keys}
-            if _error(base):
-                metrics["llm_improvement_pct"] = round((_error(base) - _error(llm_best)) / _error(base) * 100, 2)
+            base = min(without, key=lambda c: c["error"])
+            llm_best = min(with_llm, key=lambda c: c["error"])
+            metrics["baseline"] = {k: base[k] for k in ERROR_KEYS}
+            if base["error"]:
+                metrics["llm_improvement_pct"] = round((base["error"] - llm_best["error"]) / base["error"] * 100, 2)
             if not chosen_llm:
                 warnings.append(
-                    "Event features from store notes did not improve hold-out accuracy for this series, so the final "
-                    "model uses sales history only."
+                    "Event features from store notes did not improve back-tested accuracy for this series, so the "
+                    "final model uses sales history only."
                 )
     else:  # pragma: no cover - only for very short series
         warnings.append("Series too short for a hold-out evaluation; metrics are unavailable.")

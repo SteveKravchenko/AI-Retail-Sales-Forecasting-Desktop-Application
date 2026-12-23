@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Training reports an accuracy you can rely on. The configurations used to be scored on the last hold-out months and
+  the best of them shown, so the number was flattered by the choice. Now they are compared on up to three periods
+  before those months, and the chosen one is measured on the last months, which played no part in choosing it. On the
+  sample data the all-products model now reports 96.5% accuracy instead of 97.4%, and keeps the store-note events out,
+  because they did not help on the earlier periods; five of the six categories still use them. The Train Model page
+  says which months chose the model, and with less than about a year and a half of history, when the last months
+  have to be used for both, the Accuracy tile says so. Training takes up to twice as long.
 - The forecasting service's Python packages are locked to exact versions in `backend/locks/` (Windows and Linux).
   The installer bundled whatever was newest on the day it was built, so a breaking release of Prophet, pandas or
   PyTorch could reach users without any change in this repository. CI tests the same versions the installer bundles.
