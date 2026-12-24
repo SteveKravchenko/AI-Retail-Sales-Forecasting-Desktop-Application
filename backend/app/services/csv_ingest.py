@@ -3,7 +3,8 @@
 The ingest pipeline is deliberately tolerant of the messy exports retailers
 produce (point-of-sale systems, ERPs, spreadsheets):
 
-* encoding detection (UTF-8 with/without BOM, Windows-1252, Latin-1)
+* encoding detection (UTF-8 with/without BOM, UTF-16 with BOM as Excel's "Unicode Text" saves it,
+  Windows-1252, Latin-1)
 * delimiter sniffing (``,`` ``;`` tab ``|``)
 * header mapping to canonical fields via synonyms, fuzzy matching and the
   preprocessing language model (GPT-2 by default), verified against the column
@@ -218,6 +219,9 @@ DATE_FORMATS = (
 )
 
 ENCODINGS = ("utf-8-sig", "cp1252", "latin-1")
+# UTF-16 is recognised only by its byte order mark, which Excel's "Unicode Text" option writes (little-endian).
+UTF16_BOMS = ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
+_BINARY = "The uploaded file looks like a binary file, not a CSV text file."
 
 
 @dataclass
@@ -239,6 +243,22 @@ class ParsedSales:
 
 
 def decode_bytes(data: bytes) -> tuple[str, str]:
+    """The text of an uploaded file and the encoding it was read with.
+
+    A file that starts with a UTF-16 byte order mark is read as UTF-16 in that byte order, and refused if it does not
+    decode to text. Any other file with zero bytes near the start is binary, such as an Excel workbook, and is refused.
+    """
+    for bom, encoding in UTF16_BOMS:
+        if data.startswith(bom):
+            try:
+                text = data[len(bom) :].decode(encoding)
+            except UnicodeDecodeError:
+                raise CsvValidationError(_BINARY) from None
+            if "\x00" in text:  # zero bytes after the mark, or UTF-32, which Excel does not save
+                raise CsvValidationError(_BINARY)
+            return text, encoding
+    if b"\x00" in data[:4096]:
+        raise CsvValidationError(_BINARY)
     for encoding in ENCODINGS:
         try:
             return data.decode(encoding), encoding
@@ -269,11 +289,9 @@ class CsvTable:
 
 
 def read_csv_bytes(data: bytes) -> CsvTable:
-    if not data or not data.strip():
-        raise CsvValidationError("The uploaded file is empty.")
-    if b"\x00" in data[:4096]:
-        raise CsvValidationError("The uploaded file looks like a binary file, not a CSV text file.")
     text, encoding = decode_bytes(data)
+    if not text.strip():
+        raise CsvValidationError("The uploaded file is empty.")
     delimiter = sniff_delimiter(text)
     header, rows, long_rows = _read_rows(text, delimiter)
     columns = _dedupe_headers(header)

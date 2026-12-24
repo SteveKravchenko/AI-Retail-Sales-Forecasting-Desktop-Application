@@ -62,7 +62,8 @@ each column, so a column named "Day" full of numbers is not mistaken for dates.
 
 The parser accepts:
 
-- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings;
+- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
+  **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
