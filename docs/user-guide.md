@@ -90,7 +90,8 @@ a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
 sales are still stored, and the dataset's date range includes them. Forecasts leave the month out of their history and
 actual sales, in the chart and in every export, and **Start Month** defaults to it, because it still needs a forecast.
-If the month is in fact complete, add a row with 0 units dated on its last day and upload the file again. A file with one row per month is always taken as complete, so leave the current month out of it
+If the month is in fact complete, add a row with 0 units dated on its last day and upload the file again. A file with
+one row per month is always taken as complete, whatever day each row is dated, so leave the current month out of it
 until the month is over.
 
 **A first month that starts partway through**, as in an export of "the last two years" made on the 17th, would look like
