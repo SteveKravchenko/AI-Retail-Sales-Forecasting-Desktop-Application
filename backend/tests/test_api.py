@@ -109,6 +109,17 @@ def test_upload_with_name_and_mapping_override(client):
     assert body["preprocessing"]["column_mapping_methods"] == {"date": "override", "units": "override"}
 
 
+def test_upload_of_excel_unicode_text(client):
+    # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
+    table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")
+    response = upload(client, "\ufeff".encode("utf-16-le") + table.encode("utf-16-le"), "sales.txt")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["row_count"] == 24 and body["rejected_rows"] == 0
+    assert body["preprocessing"]["encoding"] == "utf-16-le"
+    assert body["preprocessing"]["delimiter"] == "\t"
+
+
 @pytest.mark.parametrize(
     "data,filename,form,status,fragment",
     [

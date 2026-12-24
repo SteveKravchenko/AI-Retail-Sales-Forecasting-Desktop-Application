@@ -270,7 +270,7 @@
     },
     {
       "id": "T014",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): open Excel's Unicode Text exports",
       "area": "import",
       "priority": 2,
@@ -285,7 +285,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-23"
     },
     {
       "id": "T015",

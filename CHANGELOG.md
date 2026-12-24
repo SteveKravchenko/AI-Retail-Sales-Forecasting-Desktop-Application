@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Sales files saved with Excel's **Save As → Unicode Text (*.txt)** can be uploaded. Excel writes them in UTF-16, and
+  they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
+  in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
+  files are still refused.
+
 ### Changed
 
 - Training reports an accuracy you can rely on. The configurations used to be scored on the last hold-out months and
