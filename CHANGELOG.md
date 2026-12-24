@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A month that is left out of training because its sales stop (or start) partway through no longer shows as a drop
+  in sales. Forecasts used to return it as ordinary history and as an actual: with sales up to 10 January, a forecast
+  from January compared 18,564 predicted units with 6,002 "actual" ones. Now the history and actual sales of a
+  forecast, in the chart, the table and every export, cover only the months the model was trained on, also for
+  forecasts saved earlier. **Start Month** defaults to the unfinished month, which still needs a forecast, instead of
+  the month after it; the dataset's `next_forecast_month` names it.
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,
   and the buyer was only told that it "exited with code 1" and to read a log file. With the default address the app
   now picks a free port on the computer and connects there; About shows the address in use. An address typed in
