@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RetailForecast.Core.Charts;
 using RetailForecast.Core.Models;
 using RetailForecast.Core.Services;
@@ -20,6 +21,18 @@ public class ForecastOptionsTests
         Assert.Equal("Jan 2025", options.StartLabel);
         Assert.Contains(2025, options.Years);
         Assert.Contains(2023, options.Years);
+    }
+
+    [Fact]
+    public void Defaults_to_the_month_it_is_given()
+    {
+        var options = new ForecastOptions();
+        options.SetDefaultStart(new DateOnly(2025, 1, 10));
+
+        Assert.Equal(new DateOnly(2025, 1, 1), options.StartMonthDate);
+        Assert.Equal("Jan 2025", options.StartLabel);
+        Assert.Contains(2023, options.Years);
+        Assert.Contains(2028, options.Years);
     }
 
     [Fact]
@@ -61,6 +74,26 @@ public class WorkspaceTests
         Assert.Equal(2025, host.Workspace.Options.StartYear);
         Assert.Equal(1, host.Workspace.Options.StartMonth);
         Assert.Equal(1, host.Store.Stored.ActiveDatasetId);
+    }
+
+    [Theory]
+    [InlineData(true, 1)] // the service says January still needs a forecast: its sales stop on 10 January
+    [InlineData(false, 2)] // an older service does not say, so the month after the last sale is used
+    public async Task Default_start_is_the_first_month_that_still_needs_a_forecast(bool serviceNamesIt, int month)
+    {
+        var detail = JsonNode.Parse(Fixtures.Json("dataset_detail"))!.AsObject();
+        detail["date_max"] = "2025-01-10";
+        if (!serviceNamesIt)
+        {
+            detail.Remove("next_forecast_month");
+        }
+
+        var handler = FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/datasets/1", detail.ToJsonString());
+        using var host = new TestHost(handler, new AppSettings { ActiveDatasetId = 1 });
+
+        await host.Workspace.RefreshDatasetsAsync();
+
+        Assert.Equal(new DateOnly(2025, month, 1), host.Workspace.Options.StartMonthDate);
     }
 
     [Fact]

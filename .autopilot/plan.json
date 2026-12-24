@@ -369,7 +369,7 @@
     },
     {
       "id": "T019",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): do not show an unfinished month as a drop in sales",
       "area": "forecasting",
       "priority": 2,
@@ -387,7 +387,8 @@
       ],
       "dependsOn": [
         "T003"
-      ]
+      ],
+      "doneOn": "2026-12-23"
     },
     {
       "id": "T020",

@@ -94,7 +94,8 @@ public sealed record DatasetDetail(
     IReadOnlyDictionary<string, string> ColumnMapping,
     PreprocessingSummary Preprocessing,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<string> Categories)
+    IReadOnlyList<string> Categories,
+    DateOnly? NextForecastMonth = null)
     : DatasetSummary(Id, Name, OriginalFilename, SizeBytes, RowCount, RejectedRows, ProductCount, CategoryCount,
         DateMin, DateMax, TotalUnits, MonthCount, CreatedAt);
 

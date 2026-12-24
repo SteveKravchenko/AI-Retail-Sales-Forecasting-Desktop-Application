@@ -51,6 +51,7 @@ public class ForecastApiClientTests
         Assert.Equal(48, dataset.MonthCount);
         Assert.Equal(new DateOnly(2021, 1, 1), dataset.DateMin);
         Assert.Equal(new DateOnly(2024, 12, 31), dataset.DateMax);
+        Assert.Equal(new DateOnly(2025, 1, 1), dataset.NextForecastMonth);
         Assert.Equal("Units Sold", dataset.ColumnMapping["units"]);
         Assert.Equal(6, dataset.Categories.Count);
         Assert.True(dataset.Preprocessing.UsedGpt2);

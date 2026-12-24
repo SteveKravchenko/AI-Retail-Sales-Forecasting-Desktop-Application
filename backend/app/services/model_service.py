@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
 
 import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..errors import NotFoundError, UnprocessableError
-from ..models import Dataset, MonthlySales, SalesRecord, TrainedModel
+from ..models import Dataset, MonthlySales, TrainedModel
 from ..schemas import ModelSummary, TrainRequest
 from . import forecasting
-from .dataset_service import get_dataset
+from .dataset_service import get_dataset, sale_dates
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +34,6 @@ def load_history(session: Session, dataset_id: int, scope: str) -> pd.DataFrame:
     frame = pd.DataFrame(rows, columns=["ds", "y", "promo_intensity", "disruption_intensity"])
     frame["ds"] = pd.to_datetime(frame["ds"])
     return frame
-
-
-def sale_dates(session: Session, dataset_id: int) -> list[date]:
-    return list(session.scalars(select(SalesRecord.sale_date).where(SalesRecord.dataset_id == dataset_id).distinct()))
 
 
 def train_model(

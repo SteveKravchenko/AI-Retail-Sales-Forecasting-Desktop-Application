@@ -103,9 +103,14 @@ Returns `201` with the dataset details:
   "column_mapping": { "date": "Order Date", "units": "Units Sold", "revenue": "Revenue ($)", "...": "..." },
   "preprocessing": { "engine": "gpt2", "...": "column detection, category merges, note labels" },
   "warnings": ["3 row(s) skipped because the date could not be parsed.", "..."],
-  "categories": ["Apparel", "Electronics", "..."]
+  "categories": ["Apparel", "Electronics", "..."],
+  "next_forecast_month": "2025-01-01"
 }
 ```
+
+`next_forecast_month` is the first month that still needs a forecast: the month after `date_max`, or the month of
+`date_max` itself when its sales stop partway through and training leaves it out (see
+[POST /models/train](#post-modelstrain)).
 
 `preprocessing.engine` names what preprocessed the file: `"gpt"` (then `preprocessing.model` names the GPT model,
 for example `"gpt-oss:20b"`), `"gpt2"` or `"lexicon"`. In `preprocessing.column_mapping_methods`, a column matched
@@ -232,7 +237,9 @@ Returns `201`:
 ```
 
 `actual` is filled in when the dataset contains sales for that month. This lets you compare a back-dated forecast
-with what really happened.
+with what really happened. `history` and `actual` cover only the months the model was trained on: a first or last
+month that was left out of training has neither, because its units are only part of the month's sales. The same holds
+for the CSV export below and for forecasts saved by earlier versions.
 
 ## GET /forecasts/{id}/export.csv
 

@@ -87,6 +87,27 @@ public class ForecastChartBuilderTests
     }
 
     [Fact]
+    public void Unfinished_last_month_is_not_drawn_as_a_drop_in_sales()
+    {
+        // Sales stop on 10 January 2025. Those ten days are neither history nor January's actual, so the history line
+        // ends with December's whole month and January shows only its forecast.
+        var forecast = Fixtures.ForecastAfterUnfinishedMonth;
+
+        var model = ForecastChartBuilder.Build(forecast, ChartPalette.Light);
+
+        var labels = model.Axes.OfType<CategoryAxis>().Single().ItemsSource.Cast<string>().ToList();
+        var lines = model.Series.OfType<LineSeries>().Where(s => s is not AreaSeries).ToList();
+        var historical = lines.Single(s => s.Title == ForecastChartBuilder.HistoricalTitle);
+        var predicted = lines.Single(s => s.Title == ForecastChartBuilder.ForecastTitle);
+        Assert.Equal("Dec 2024", labels[(int)historical.Points[^1].X]);
+        Assert.Equal(39582, historical.Points[^1].Y);
+        Assert.Equal(historical.Points[^1], predicted.Points[0]);
+        Assert.Equal("Jan 2025", labels[(int)predicted.Points[1].X]);
+        Assert.Equal(18564, predicted.Points[1].Y);
+        Assert.Single(labels, l => l == "Jan 2025");
+    }
+
+    [Fact]
     public void Palettes_follow_the_theme()
     {
         Assert.Same(ChartPalette.Dark, ChartPalette.For(AppTheme.Dark));
@@ -108,6 +129,24 @@ public class ForecastExporterTests
         Assert.Equal("Month,Predicted Sales (Units),Lower Bound,Upper Bound,Actual Sales (Units)", lines[0]);
         Assert.Equal("2025-01,19224,18916,19513,", lines[1]);
         Assert.Equal(1 + forecast.Points.Count, lines.Count);
+    }
+
+    [Fact]
+    public void Exports_leave_out_the_unfinished_last_month()
+    {
+        var forecast = Fixtures.ForecastAfterUnfinishedMonth;
+
+        var lines = ForecastExporter.ToCsv(forecast).TrimEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        Assert.StartsWith("2025-01,18564,", lines[1]);
+        Assert.EndsWith(",", lines[1]); // no actual for the ten days of January
+
+        using var dir = new TempDir();
+        var path = dir.File("forecast.xlsx");
+        _exporter.Export(forecast, ExportFormat.Excel, path, ChartPalette.Light);
+        using var workbook = new XLWorkbook(path);
+        var last = workbook.Worksheet("History").LastRowUsed()!;
+        Assert.Equal(new DateTime(2024, 12, 1), last.Cell(1).GetDateTime());
+        Assert.Equal(39582, last.Cell(2).GetDouble());
     }
 
     [Fact]
