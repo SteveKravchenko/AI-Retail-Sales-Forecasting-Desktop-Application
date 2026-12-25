@@ -31,6 +31,17 @@ public class FormatTests
     }
 
     [Theory]
+    [InlineData(0.8, "80%")]
+    [InlineData(0.9, "90%")]
+    [InlineData(0.95, "95%")]
+    [InlineData(0.975, "97.5%")]
+    public void Interval_widths_read_as_percentages(double width, string expected)
+    {
+        Assert.Equal(expected, Format.IntervalPercent(width));
+        Assert.Equal(expected + " prediction interval", Format.IntervalLabel(width));
+    }
+
+    [Theory]
     [InlineData(512, "512 B")]
     [InlineData(2048, "2.00 KB")]
     [InlineData(2_569_011, "2.45 MB")]

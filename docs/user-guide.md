@@ -166,7 +166,8 @@ Forecasts always use the newest model for the chosen dataset and products.
 
 The **Sales Forecast** chart shows recent history as a solid blue line and the forecast as a dashed green line,
 with the prediction interval shaded. The number of history months shown can be changed in Settings. The table
-below lists the predicted units for each month. Hover over a row to see its prediction interval.
+below lists the predicted units for each month. Hover over a row to see its prediction interval. The page, the chart
+image and the Excel and PDF exports name the interval the model was trained with, such as "95% prediction interval".
 
 **Export** saves the forecast as:
 

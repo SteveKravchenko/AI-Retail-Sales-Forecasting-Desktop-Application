@@ -472,7 +472,7 @@
     },
     {
       "id": "T024",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): name the prediction interval a forecast was made with",
       "area": "forecasting",
       "priority": 2,
@@ -494,7 +494,8 @@
         "desktop/src/RetailForecast.Desktop/Views/ForecastView.xaml",
         "docs/api.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-24"
     },
     {
       "id": "T025",

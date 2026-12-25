@@ -479,6 +479,29 @@ public class ForecastViewModelTests
     }
 
     [Fact]
+    public void Tooltips_and_hint_name_the_interval_the_model_was_trained_with()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        var changed = new List<string>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
+
+        vm.Show(Fixtures.Forecast12 with { IntervalWidth = 0.95 });
+
+        Assert.Equal($"95% prediction interval: {vm.LeftRows[0].Range} units", vm.LeftRows[0].RangeText);
+        Assert.StartsWith("95% prediction interval: ", vm.RightRows.Last().RangeText);
+        Assert.Equal(
+            "Hover a month to see the 95% prediction interval. Use Export for the full table with lower and upper bounds.",
+            vm.IntervalHint);
+        Assert.Contains(nameof(ForecastViewModel.IntervalHint), changed);
+
+        // A service that does not say which interval it used trained with 80%.
+        vm.Show(Fixtures.Forecast3);
+        Assert.StartsWith("80% prediction interval: ", vm.LeftRows[0].RangeText);
+        Assert.Contains("the 80% prediction interval.", vm.IntervalHint);
+    }
+
+    [Fact]
     public void Chart_is_rebuilt_when_the_theme_changes()
     {
         using var host = new TestHost();
