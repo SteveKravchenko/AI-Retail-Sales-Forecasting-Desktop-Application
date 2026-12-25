@@ -14,6 +14,7 @@ cuda-bindings==13.5.1     # via torch
 cuda-pathfinder==1.10.1   # via cuda-bindings
 cuda-toolkit==13.2.2      # via torch
 cycler==0.12.1            # via matplotlib
+et-xmlfile==2.0.0         # via openpyxl
 fastapi==0.168.4          # via -r requirements.txt
 filelock==4.7.0           # via huggingface-hub, torch
 fonttools==4.69.1         # via matplotlib
@@ -54,6 +55,7 @@ nvidia-nccl-cu13==2.32.3  # via torch
 nvidia-nvjitlink==13.5.79  # via cuda-toolkit, nvidia-cufft, nvidia-cusolver, nvidia-cusparse
 nvidia-nvshmem-cu13==3.8.0  # via torch
 nvidia-nvtx==13.2.86      # via cuda-toolkit
+openpyxl==3.1.5           # via -r requirements.txt
 opentelemetry-api==1.46.2  # via fastapi
 packaging==26.4           # via huggingface-hub, kernels, matplotlib, pyinstaller, pyinstaller-hooks-contrib, pytest, transformers
 pandas==3.1.2             # via cmdstanpy, prophet, -r requirements.txt
