@@ -75,13 +75,19 @@ the reason. `/health` never waits for the GPT server or for GPT-2 to load.
 
 | Field | Required | Description |
 |---|---|---|
-| `file` | yes | `.csv`, `.tsv` or `.txt`, up to `RSF_MAX_UPLOAD_MB` (50 MB) |
+| `file` | yes | `.csv`, `.tsv`, `.txt` or an Excel workbook (`.xlsx`), up to `RSF_MAX_UPLOAD_MB` (50 MB) |
 | `name` | no | Display name (default: file name without extension) |
 | `column_mapping` | no | JSON object overriding detection, e.g. `{"date": "Day", "units": "Qty"}` |
 
 ```bash
 curl -F "file=@sample-data/historical_sales_data.csv" http://127.0.0.1:8000/api/v1/datasets
 ```
+
+Of a workbook, the first visible sheet is read, and the warnings name it when there are others. Cells that Excel holds
+as dates or numbers are read as they are; values typed as text are read like a CSV file's. Then
+`preprocessing.sheet` names the sheet, and `preprocessing.delimiter` and `preprocessing.encoding` are `null`.
+Password-protected workbooks, Excel 97-2003 files (`.xls`) and damaged workbooks are refused with `422` and a message
+that says how to save the file instead.
 
 Returns `201` with the dataset details:
 

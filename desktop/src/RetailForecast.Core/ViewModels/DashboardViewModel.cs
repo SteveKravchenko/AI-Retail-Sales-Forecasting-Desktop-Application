@@ -82,7 +82,7 @@ public sealed partial class DashboardViewModel : PageViewModel
 
         if (!IsSupportedFile(path))
         {
-            Dialogs.ShowError("Upload CSV", "Please choose a .csv file with historical sales data.");
+            Dialogs.ShowError("Upload CSV", UnsupportedFileMessage);
             return;
         }
 
@@ -98,10 +98,15 @@ public sealed partial class DashboardViewModel : PageViewModel
         }
     }
 
+    /// <summary>The file types the forecasting service reads.</summary>
+    public static readonly IReadOnlyList<string> SupportedExtensions = [".csv", ".tsv", ".txt", ".xlsx"];
+
+    public const string UnsupportedFileMessage =
+        "Please choose a file with historical sales data: a CSV file (.csv), a tab-separated file (.tsv or .txt) "
+        + "or an Excel workbook (.xlsx). Save older Excel files (.xls) as an Excel Workbook first.";
+
     public static bool IsSupportedFile(string path) =>
-        path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase);
+        SupportedExtensions.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
     [RelayCommand]
     private async Task RemoveDatasetAsync()

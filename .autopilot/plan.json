@@ -499,7 +499,7 @@
     },
     {
       "id": "T025",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): read Excel workbooks (.xlsx) directly",
       "area": "import",
       "priority": 2,
@@ -521,7 +521,8 @@
         "desktop/src/RetailForecast.Desktop/Services/WpfServices.cs",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-24"
     }
   ]
 }

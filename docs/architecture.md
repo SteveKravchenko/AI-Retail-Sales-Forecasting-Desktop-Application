@@ -68,6 +68,7 @@ backend/app/
   api/routes.py         REST endpoints (see api.md)
   services/
     csv_ingest.py       encoding, delimiter, header mapping, date/number parsing, validation
+    workbook.py         first sheet of an Excel workbook (.xlsx) as text cells for csv_ingest
     llm_preprocessor.py GPT-2 encoder, column mapping, category merging, note classification
     gpt_preprocessor.py the same steps answered by a GPT chat model, with GPT-2 as the fallback
     gpt_client.py       OpenAI-compatible chat client: JSON answers, retries, model list

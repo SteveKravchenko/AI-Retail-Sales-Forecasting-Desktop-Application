@@ -13,11 +13,13 @@ namespace RetailForecast.Desktop.Services;
 /// <summary>File pickers and message boxes owned by the main window.</summary>
 public sealed class WpfDialogService : IDialogService
 {
-    private const string CsvFilter = "CSV files (*.csv;*.tsv;*.txt)|*.csv;*.tsv;*.txt|All files (*.*)|*.*";
+    private const string CsvFilter =
+        "Sales files (*.csv;*.tsv;*.txt;*.xlsx)|*.csv;*.tsv;*.txt;*.xlsx|CSV files (*.csv;*.tsv;*.txt)|*.csv;*.tsv;*.txt"
+        + "|Excel workbooks (*.xlsx)|*.xlsx|All files (*.*)|*.*";
 
     private static Window? Owner => Application.Current?.MainWindow is { IsLoaded: true } w ? w : null;
 
-    public string? OpenCsvFile(string? initialFolder = null) => OpenFile("Choose a sales CSV file", CsvFilter, initialFolder);
+    public string? OpenCsvFile(string? initialFolder = null) => OpenFile("Choose a sales file (CSV or Excel workbook)", CsvFilter, initialFolder);
 
     public string? OpenFile(string title, string filter, string? initialFolder = null)
     {

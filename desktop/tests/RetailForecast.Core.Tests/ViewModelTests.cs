@@ -196,9 +196,13 @@ public class DashboardViewModelTests
     [InlineData("sales.csv", true)]
     [InlineData("SALES.CSV", true)]
     [InlineData("sales.tsv", true)]
-    [InlineData("sales.xlsx", false)]
+    [InlineData("sales.txt", true)]
+    [InlineData("Sales 2024.xlsx", true)]
+    [InlineData("SALES.XLSX", true)]
+    [InlineData("sales.xls", false)]
+    [InlineData("sales.pdf", false)]
     [InlineData("sales", false)]
-    public void Only_text_files_are_accepted(string name, bool expected) => Assert.Equal(expected, DashboardViewModel.IsSupportedFile(name));
+    public void Sales_files_and_workbooks_are_accepted(string name, bool expected) => Assert.Equal(expected, DashboardViewModel.IsSupportedFile(name));
 
     [Fact]
     public async Task Unsupported_file_shows_an_error_without_uploading()
@@ -206,9 +210,14 @@ public class DashboardViewModelTests
         using var host = new TestHost();
         var vm = Create(host);
 
-        await vm.UploadFileAsync("/tmp/report.xlsx");
+        await vm.UploadFileAsync("/tmp/report.xls");
 
-        Assert.Single(host.Dialogs.Errors);
+        var message = Assert.Single(host.Dialogs.Errors);
+        foreach (var extension in DashboardViewModel.SupportedExtensions)
+        {
+            Assert.Contains(extension, message);
+        }
+
         Assert.Equal(0, host.Handler.Count(HttpMethod.Post, "api/v1/datasets"));
     }
 
