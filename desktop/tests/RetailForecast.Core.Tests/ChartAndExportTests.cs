@@ -218,6 +218,20 @@ public class ForecastExporterTests
     }
 
     [Fact]
+    public void Pdf_footer_names_the_model_that_made_the_forecast()
+    {
+        var prophet = Fixtures.Forecast12; // Prophet with store-note events
+        Assert.StartsWith("Generated ", ForecastExporter.PdfFooter(prophet));
+        Assert.EndsWith(" by Retail Sales Forecasting · Prophet model with store-note events", ForecastExporter.PdfFooter(prophet));
+
+        // The fallback when Prophet cannot fit the series, without store-note events.
+        var footer = ForecastExporter.PdfFooter(prophet with { Engine = "seasonal_trend", UsedLlmFeatures = false });
+        Assert.EndsWith(" by Retail Sales Forecasting · Seasonal trend model", footer);
+        Assert.DoesNotContain("Prophet", footer);
+        Assert.DoesNotContain("GPT", footer);
+    }
+
+    [Fact]
     public void Png_chart_is_written()
     {
         using var dir = new TempDir();

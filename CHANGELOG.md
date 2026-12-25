@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
+  GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
+  sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with
+  store-note events", as the Model line of the report and of the Excel export already did.
 - The Forecast page and exports name the prediction interval the forecast's model was trained with. With 90% or 95%
   chosen in Settings, the bands were that wide, but the tooltips and the note under the table still said "80%
   prediction interval" and the legend of the exported chart said "Confidence interval". Now the tooltips, the note,

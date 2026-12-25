@@ -189,6 +189,11 @@ public sealed class ForecastExporter : IForecastExporter
         return ["Month", "Predicted (Units)", $"Lower ({interval})", $"Upper ({interval})", "Actual"];
     }
 
+    /// <summary>The last line of the PDF report: when it was made and by which model, such as "Seasonal trend model".</summary>
+    internal static string PdfFooter(ForecastDetail forecast) =>
+        $"Generated {Format.Timestamp(forecast.CreatedAt)} by Retail Sales Forecasting · {Format.EngineLabel(forecast.Engine)} model"
+        + (forecast.UsedLlmFeatures ? " with store-note events" : string.Empty);
+
     private static void WritePng(ForecastDetail forecast, string path, ChartPalette palette)
     {
         var model = ForecastChartBuilder.Build(forecast, palette, forExport: true);
@@ -287,9 +292,7 @@ public sealed class ForecastExporter : IForecastExporter
 
         y += 8;
         canvas.DrawText($"Total predicted: {Format.Units(forecast.TotalPredicted)} units", margin + 6, y, boldPaint);
-        canvas.DrawText(
-            $"Generated {Format.Timestamp(forecast.CreatedAt)} by Retail Sales Forecasting · Prophet time-series model with GPT preprocessing",
-            margin, pageHeight - margin + 10, mutedPaint);
+        canvas.DrawText(PdfFooter(forecast), margin, pageHeight - margin + 10, mutedPaint);
         document.EndPage();
         document.Close();
     }
