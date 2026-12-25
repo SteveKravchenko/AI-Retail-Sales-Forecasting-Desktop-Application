@@ -28,6 +28,7 @@ from .model_service import get_model, latest_model
 log = logging.getLogger(__name__)
 
 MAX_YEARS_AHEAD = 5
+DEFAULT_INTERVAL_WIDTH = 0.8
 
 
 def _end_month(start: date, horizon: int) -> date:
@@ -41,6 +42,15 @@ def _trained_on(model: TrainedModel | None, month: date) -> bool:
     of the month's sales, so they are not shown as history or as the actual sales of a forecast month.
     """
     return model is None or model.training_start <= month <= model.training_end
+
+
+def interval_width(model: TrainedModel | None) -> float:
+    """The prediction interval the model's lower and upper bounds cover, such as 0.95.
+
+    Models record the width they were trained with. Without one, they used the 80% default.
+    """
+    width = ((model.params if model else None) or {}).get("interval_width")
+    return DEFAULT_INTERVAL_WIDTH if width is None else float(width)
 
 
 def _actual(point: ForecastPoint, model: TrainedModel | None) -> float | None:
@@ -82,7 +92,7 @@ def create_forecast(session: Session, request: ForecastRequest) -> Forecast:
             model.regressor_profile or {},
             start,
             request.horizon_months,
-            interval_width=float((model.params or {}).get("interval_width", 0.8)),
+            interval_width=interval_width(model),
         )
     except forecasting.ForecastingError as exc:
         raise UnprocessableError(str(exc)) from exc
@@ -181,6 +191,7 @@ def forecast_detail(session: Session, forecast_id: int, history_months: int = 12
         history=history_window(session, forecast, history_months, model),
         model_metrics=(model.metrics if model else {}) or {},
         used_llm_features=bool(model and model.use_llm_features),
+        interval_width=interval_width(model),
     )
 
 

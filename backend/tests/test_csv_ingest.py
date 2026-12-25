@@ -312,7 +312,6 @@ def test_excel_unicode_text_is_read_in_both_byte_orders(encoding):
 @pytest.mark.parametrize(
     "data",
     [
-        b"PK\x03\x04\x14\x00\x06\x00\x08\x00" + b"\x00" * 30,  # an .xlsx workbook
         b"\xff\xfe" + b"\x00\x00\x00\x00" * 20,  # a byte order mark followed by zero bytes
         b"\xff\xfe\x00\x00" + "Date\tUnits\n".encode("utf-32-le"),  # UTF-32, which Excel does not save
         "\ufeffDate\tUnits\n2024-01-01\t5\n".encode("utf-16-le") + b"\x00",  # cut off in the middle of a character

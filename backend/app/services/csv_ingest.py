@@ -3,6 +3,7 @@
 The ingest pipeline is deliberately tolerant of the messy exports retailers
 produce (point-of-sale systems, ERPs, spreadsheets):
 
+* Excel workbooks (.xlsx): the first sheet is read like a CSV file (see ``workbook``)
 * encoding detection (UTF-8 with/without BOM, UTF-16 with BOM as Excel's "Unicode Text" saves it,
   Windows-1252, Latin-1)
 * delimiter sniffing (``,`` ``;`` tab ``|``)
@@ -28,6 +29,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
+from . import workbook
 from .llm_preprocessor import LlmPreprocessor, normalize_text
 
 log = logging.getLogger(__name__)
@@ -235,8 +237,9 @@ class ParsedSales:
     rejected_rows: int
     warnings: list[str] = field(default_factory=list)
     date_format: str | None = None
-    delimiter: str = ","
-    encoding: str = "utf-8"
+    delimiter: str | None = ","  # None for a workbook
+    encoding: str | None = "utf-8"  # None for a workbook
+    sheet: str | None = None  # the worksheet that was read, for a workbook
 
 
 # --------------------------------------------------------------------------- reading
@@ -282,10 +285,45 @@ class CsvTable:
     """The text cells of an uploaded file, before any value is interpreted."""
 
     frame: pd.DataFrame
-    delimiter: str
-    encoding: str
+    delimiter: str | None  # None for a workbook
+    encoding: str | None  # None for a workbook
     dropped_lines: list[int] = field(default_factory=list)  # rows with too many values to place safely
-    lines: list[int] = field(default_factory=list)  # the line in the file of each row of the frame
+    lines: list[int] = field(default_factory=list)  # the line in the file (row in the sheet) of each row of the frame
+    sheet: str | None = None  # the worksheet that was read, for a workbook
+    other_sheets: list[str] = field(default_factory=list)
+
+
+def read_table(data: bytes) -> CsvTable:
+    """The cells of an uploaded CSV file or Excel workbook."""
+    return read_xlsx_bytes(data) if workbook.is_workbook(data) else read_csv_bytes(data)
+
+
+def read_xlsx_bytes(data: bytes) -> CsvTable:
+    """The cells of a workbook's first sheet. Its first row that is not empty is the header, as in a CSV file."""
+    try:
+        sheet = workbook.read_first_sheet(data)
+    except workbook.WorkbookError as exc:
+        raise CsvValidationError(str(exc)) from exc
+    if not sheet.rows:
+        raise CsvValidationError(
+            f"The first sheet of the workbook, '{sheet.name}', is empty. Move the sheet with the sales to the front "
+            "in Excel and upload the workbook again."
+        )
+    (_, header), *rows = sheet.rows
+    if not rows:
+        raise CsvValidationError(f"The sheet '{sheet.name}' has a header row but no data rows.")
+    # Cells to the right of the header are kept in columns of their own instead of being dropped.
+    width = max(len(cells) for _, cells in sheet.rows)
+    columns = _dedupe_headers([cell.strip() for cell in header] + [""] * (width - len(header)))
+    frame = pd.DataFrame([cells + [""] * (width - len(cells)) for _, cells in rows], columns=columns, dtype=str)
+    return CsvTable(
+        frame,
+        delimiter=None,
+        encoding=None,
+        lines=[number for number, _ in rows],
+        sheet=sheet.name,
+        other_sheets=sheet.other_sheets,
+    )
 
 
 def read_csv_bytes(data: bytes) -> CsvTable:
@@ -511,7 +549,7 @@ def _marks_shown(series: pd.Series) -> tuple[set[str], str | None]:
 
 
 def decimal_marks(
-    columns: dict[str, pd.Series], delimiter: str, date_format: str | None
+    columns: dict[str, pd.Series], delimiter: str | None, date_format: str | None
 ) -> tuple[dict[str, str], list[str]]:
     """Choose the decimal mark of each number column, so 1.250 means the same throughout the column.
 
@@ -805,10 +843,18 @@ def parse_sales_csv(
     preprocessor: LlmPreprocessor | None = None,
     overrides: dict[str, str] | None = None,
 ) -> ParsedSales:
-    table = read_csv_bytes(data)
+    table = read_table(data)
     raw = table.frame
     mapping, methods = detect_column_mapping(raw, preprocessor, overrides)
     warnings: list[str] = []
+    if table.other_sheets:
+        others = [f"'{name}'" for name in table.other_sheets]
+        listed = others[0] if len(others) == 1 else f"{', '.join(others[:-1])} and {others[-1]}"
+        warnings.append(
+            f"Only the first sheet of the workbook, '{table.sheet}', was read; {listed} "
+            f"{'was' if len(others) == 1 else 'were'} not. To upload another sheet, move it to the front in Excel and "
+            "upload the workbook again."
+        )
     total = len(raw) + len(table.dropped_lines)
     if table.dropped_lines:
         warnings.append(
@@ -860,7 +906,8 @@ def parse_sales_csv(
     if stray.any():
         kept = clean.loc[~stray, "date"]
         written = raw[mapping["date"]].astype(str).str.strip()
-        named = [f"{written[i]} (line {table.lines[i]})" for i in clean.index[stray][:5]]
+        place = "row" if table.sheet else "line"
+        named = [f"{written[i]} ({place} {table.lines[i]})" for i in clean.index[stray][:5]]
         more = f" and {int(stray.sum()) - len(named)} more" if stray.sum() > len(named) else ""
         warnings.append(
             f"{int(stray.sum())} row(s) skipped because their dates are far from the rest of the file, which runs from "
@@ -880,4 +927,5 @@ def parse_sales_csv(
         date_format=date_format,
         delimiter=table.delimiter,
         encoding=table.encoding,
+        sheet=table.sheet,
     )

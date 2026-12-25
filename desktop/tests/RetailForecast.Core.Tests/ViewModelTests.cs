@@ -196,9 +196,13 @@ public class DashboardViewModelTests
     [InlineData("sales.csv", true)]
     [InlineData("SALES.CSV", true)]
     [InlineData("sales.tsv", true)]
-    [InlineData("sales.xlsx", false)]
+    [InlineData("sales.txt", true)]
+    [InlineData("Sales 2024.xlsx", true)]
+    [InlineData("SALES.XLSX", true)]
+    [InlineData("sales.xls", false)]
+    [InlineData("sales.pdf", false)]
     [InlineData("sales", false)]
-    public void Only_text_files_are_accepted(string name, bool expected) => Assert.Equal(expected, DashboardViewModel.IsSupportedFile(name));
+    public void Sales_files_and_workbooks_are_accepted(string name, bool expected) => Assert.Equal(expected, DashboardViewModel.IsSupportedFile(name));
 
     [Fact]
     public async Task Unsupported_file_shows_an_error_without_uploading()
@@ -206,9 +210,14 @@ public class DashboardViewModelTests
         using var host = new TestHost();
         var vm = Create(host);
 
-        await vm.UploadFileAsync("/tmp/report.xlsx");
+        await vm.UploadFileAsync("/tmp/report.xls");
 
-        Assert.Single(host.Dialogs.Errors);
+        var message = Assert.Single(host.Dialogs.Errors);
+        foreach (var extension in DashboardViewModel.SupportedExtensions)
+        {
+            Assert.Contains(extension, message);
+        }
+
         Assert.Equal(0, host.Handler.Count(HttpMethod.Post, "api/v1/datasets"));
     }
 
@@ -476,6 +485,29 @@ public class ForecastViewModelTests
         vm.Show(Fixtures.Forecast3);
         Assert.Equal(2, vm.LeftRows.Count);
         Assert.Single(vm.RightRows);
+    }
+
+    [Fact]
+    public void Tooltips_and_hint_name_the_interval_the_model_was_trained_with()
+    {
+        using var host = new TestHost();
+        var vm = Create(host);
+        var changed = new List<string>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
+
+        vm.Show(Fixtures.Forecast12 with { IntervalWidth = 0.95 });
+
+        Assert.Equal($"95% prediction interval: {vm.LeftRows[0].Range} units", vm.LeftRows[0].RangeText);
+        Assert.StartsWith("95% prediction interval: ", vm.RightRows.Last().RangeText);
+        Assert.Equal(
+            "Hover a month to see the 95% prediction interval. Use Export for the full table with lower and upper bounds.",
+            vm.IntervalHint);
+        Assert.Contains(nameof(ForecastViewModel.IntervalHint), changed);
+
+        // A service that does not say which interval it used trained with 80%.
+        vm.Show(Fixtures.Forecast3);
+        Assert.StartsWith("80% prediction interval: ", vm.LeftRows[0].RangeText);
+        Assert.Contains("the 80% prediction interval.", vm.IntervalHint);
     }
 
     [Fact]

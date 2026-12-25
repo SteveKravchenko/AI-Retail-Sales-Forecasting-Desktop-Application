@@ -75,13 +75,19 @@ the reason. `/health` never waits for the GPT server or for GPT-2 to load.
 
 | Field | Required | Description |
 |---|---|---|
-| `file` | yes | `.csv`, `.tsv` or `.txt`, up to `RSF_MAX_UPLOAD_MB` (50 MB) |
+| `file` | yes | `.csv`, `.tsv`, `.txt` or an Excel workbook (`.xlsx`), up to `RSF_MAX_UPLOAD_MB` (50 MB) |
 | `name` | no | Display name (default: file name without extension) |
 | `column_mapping` | no | JSON object overriding detection, e.g. `{"date": "Day", "units": "Qty"}` |
 
 ```bash
 curl -F "file=@sample-data/historical_sales_data.csv" http://127.0.0.1:8000/api/v1/datasets
 ```
+
+Of a workbook, the first visible sheet is read, and the warnings name it when there are others. Cells that Excel holds
+as dates or numbers are read as they are; values typed as text are read like a CSV file's. Then
+`preprocessing.sheet` names the sheet, and `preprocessing.delimiter` and `preprocessing.encoding` are `null`.
+Password-protected workbooks, Excel 97-2003 files (`.xls`) and damaged workbooks are refused with `422` and a message
+that says how to save the file instead.
 
 Returns `201` with the dataset details:
 
@@ -228,6 +234,7 @@ Returns `201`:
   "engine": "prophet",
   "accuracy": 97.36,
   "mape": 2.645,
+  "interval_width": 0.8,
   "points": [
     { "month": "2025-01-01", "predicted": 19224.0, "lower": 18910.0, "upper": 19538.0, "actual": null }
   ],
@@ -235,6 +242,10 @@ Returns `201`:
   "history": [ { "month": "2024-01-01", "units": 16914.0 } ]
 }
 ```
+
+`interval_width` is the prediction interval that `lower` and `upper` cover, from the model's training: `0.95` means
+sales are expected to fall between them in 95% of months. It is the `interval_width` setting at the time the model
+was trained, and `0.8` for a model that did not record one.
 
 `actual` is filled in when the dataset contains sales for that month. This lets you compare a back-dated forecast
 with what really happened. `history` and `actual` cover only the months the model was trained on: a first or last

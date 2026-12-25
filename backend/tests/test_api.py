@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import sys
 
@@ -109,11 +110,36 @@ def test_upload_of_excel_unicode_text(client):
     assert body["preprocessing"]["delimiter"] == "\t"
 
 
+def test_upload_of_an_excel_workbook(client):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.title = "Sales"
+    book.active.append(["Month", "Units"])
+    for i, month in enumerate(pd.date_range("2022-01-01", periods=24, freq="MS")):
+        book.active.append([month.to_pydatetime(), 1000 + 10 * i])
+    book.create_sheet("Notes")
+    buffer = io.BytesIO()
+    book.save(buffer)
+
+    response = upload(client, buffer.getvalue(), "Sales 2024.xlsx")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["name"] == "Sales 2024" and body["original_filename"] == "Sales 2024.xlsx"
+    assert body["row_count"] == 24 and body["month_count"] == 24 and body["rejected_rows"] == 0
+    assert body["preprocessing"]["sheet"] == "Sales"
+    assert body["preprocessing"]["delimiter"] is None and body["preprocessing"]["encoding"] is None
+    assert "'Notes' was not" in body["warnings"][0]
+    model = client.post("/api/v1/models/train", json={"dataset_id": body["id"], "engine": "seasonal_trend"})
+    assert model.status_code == 201, model.text
+
+
 @pytest.mark.parametrize(
     "data,filename,form,status,fragment",
     [
         (b"a,b\n1,2\n", "bad.csv", {}, 422, "Could not find"),
-        (b"Date,Units\n2024-01-01,1\n", "data.xlsx", {}, 422, "Only .csv"),
+        (b"Date,Units\n2024-01-01,1\n", "data.pdf", {}, 422, "Only .csv, .tsv, .txt or .xlsx"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "data.xls", {}, 422, "save it as an Excel Workbook (.xlsx)"),
         (b"Date,Units\n2024-01-01,1\n", "d.csv", {"column_mapping": "{oops"}, 422, "JSON object"),
         (b"Date,Units\n2024-01-01,1\n", "d.csv", {"column_mapping": "[1]"}, 422, "map field names"),
         (b"", "empty.csv", {}, 422, "empty"),
@@ -606,6 +632,29 @@ def test_forecast_history_export_and_delete(client, dataset, model):
     assert client.get(f"/api/v1/forecasts/{ids[0]}").status_code == 404
     assert client.delete(f"/api/v1/forecasts/{ids[0]}").status_code == 404
     assert client.get("/api/v1/forecasts").json()["total"] == 1
+
+
+def test_forecast_names_the_interval_its_model_was_trained_with(client):
+    from app.models import TrainedModel
+
+    rows = [sales_csv(pd.date_range("2022-01-01", "2024-12-31"))]
+    _, at_80 = train_on(client, rows)
+    assert client.put("/api/v1/settings", json={"interval_width": 0.95}).status_code == 200
+    _, at_95 = train_on(client, rows)
+    assert at_80["params"]["interval_width"] == 0.8 and at_95["params"]["interval_width"] == 0.95
+
+    narrow = forecast_from(client, at_80, "2025-01")
+    wide = forecast_from(client, at_95, "2025-01")
+    assert narrow["interval_width"] == 0.8
+    assert wide["interval_width"] == 0.95
+    assert client.get(f"/api/v1/forecasts/{wide['id']}").json()["interval_width"] == 0.95
+    assert sum(p["upper"] - p["lower"] for p in wide["points"]) > sum(p["upper"] - p["lower"] for p in narrow["points"])
+
+    # Models saved without the width were trained and forecast with the 80% default.
+    with client.app.state.ctx.db.session() as session:
+        model = session.get(TrainedModel, at_95["id"])
+        model.params = {key: value for key, value in model.params.items() if key != "interval_width"}
+    assert client.get(f"/api/v1/forecasts/{wide['id']}").json()["interval_width"] == 0.8
 
 
 def test_delete_model_and_dataset_cascade(client, dataset, model):

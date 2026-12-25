@@ -61,6 +61,16 @@ public class ForecastChartBuilderTests
         Assert.Equal(ChartPalette.Light.Background, model.Background);
     }
 
+    [Fact]
+    public void Export_legend_names_the_prediction_interval()
+    {
+        static string? BandTitle(PlotModel model) => model.Series.OfType<AreaSeries>().Single().Title;
+
+        Assert.Equal("95% prediction interval", BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3 with { IntervalWidth = 0.95 }, ChartPalette.Light, forExport: true)));
+        Assert.Equal("80% prediction interval", BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3, ChartPalette.Light, forExport: true)));
+        Assert.Null(BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3, ChartPalette.Light))); // the page has its own legend
+    }
+
     [Theory]
     [InlineData(0, 10)]
     [InlineData(7, 8)]
@@ -184,6 +194,41 @@ public class ForecastExporterTests
         var first = sheet.Row(headerRow.RowNumber() + 1);
         Assert.Equal(19224, first.Cell(2).GetDouble());
         Assert.Equal(forecast.History.Count + 1, workbook.Worksheet("History").RowsUsed().Count());
+    }
+
+    [Fact]
+    public void Excel_and_pdf_reports_name_the_prediction_interval()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("forecast.xlsx");
+        var forecast = Fixtures.Forecast12 with { IntervalWidth = 0.95 };
+
+        _exporter.Export(forecast, ExportFormat.Excel, path, ChartPalette.Light);
+
+        using var workbook = new XLWorkbook(path);
+        var rows = workbook.Worksheet("Forecast").RowsUsed().ToList();
+        Assert.Equal("95%", rows.Single(r => r.Cell(1).GetString() == "Prediction interval").Cell(2).GetString());
+        Assert.Equal(334659, rows.Single(r => r.Cell(1).GetString() == "Total predicted units").Cell(2).GetDouble());
+        Assert.Equal(19224, rows[rows.FindIndex(r => r.Cell(1).GetString() == "Month") + 1].Cell(2).GetDouble());
+
+        Assert.Equal(
+            new[] { "Month", "Predicted (Units)", "Lower (95%)", "Upper (95%)", "Actual" },
+            ForecastExporter.PdfTableHeaders(forecast).ToArray());
+        Assert.Equal("Lower (80%)", ForecastExporter.PdfTableHeaders(Fixtures.Forecast12)[2]);
+    }
+
+    [Fact]
+    public void Pdf_footer_names_the_model_that_made_the_forecast()
+    {
+        var prophet = Fixtures.Forecast12; // Prophet with store-note events
+        Assert.StartsWith("Generated ", ForecastExporter.PdfFooter(prophet));
+        Assert.EndsWith(" by Retail Sales Forecasting · Prophet model with store-note events", ForecastExporter.PdfFooter(prophet));
+
+        // The fallback when Prophet cannot fit the series, without store-note events.
+        var footer = ForecastExporter.PdfFooter(prophet with { Engine = "seasonal_trend", UsedLlmFeatures = false });
+        Assert.EndsWith(" by Retail Sales Forecasting · Seasonal trend model", footer);
+        Assert.DoesNotContain("Prophet", footer);
+        Assert.DoesNotContain("GPT", footer);
     }
 
     [Fact]

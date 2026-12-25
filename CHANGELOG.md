@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format follows
   If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
   failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
   version. On a shared MySQL server only one PC upgrades at a time.
+- Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
+  dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
+  `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook
+  has other sheets, the warnings say which one was read. Password-protected workbooks, Excel 97-2003 files (`.xls`)
+  and damaged workbooks are refused with a message that says how to save them instead. The service needs the
+  `openpyxl` package for this.
 - Sales files saved with Excel's **Save As → Unicode Text (*.txt)** can be uploaded. Excel writes them in UTF-16, and
   they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
   in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
@@ -30,6 +36,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
+  GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
+  sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with
+  store-note events", as the Model line of the report and of the Excel export already did.
+- The Forecast page and exports name the prediction interval the forecast's model was trained with. With 90% or 95%
+  chosen in Settings, the bands were that wide, but the tooltips and the note under the table still said "80%
+  prediction interval" and the legend of the exported chart said "Confidence interval". Now the tooltips, the note,
+  the chart legend, the Excel *Forecast* sheet (a new *Prediction interval* row) and the PDF table headings say, for
+  example, "95%". Forecast responses have a new `interval_width` field; models that did not record a width read as 80%,
+  the width they were trained with.
 - A month that is left out of training because its sales stop (or start) partway through no longer shows as a drop
   in sales. Forecasts used to return it as ordinary history and as an actual: with sales up to 10 January, a forecast
   from January compared 18,564 predicted units with 6,002 "actual" ones. Now the history and actual sales of a

@@ -4,8 +4,9 @@
 [![Backend CI](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/backend.yml/badge.svg)](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/backend.yml)
 [![Desktop CI](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/desktop.yml/badge.svg)](https://github.com/SteveKravchenko/AI-Retail-Sales-Forecasting-Desktop-Application/actions/workflows/desktop.yml)
 
-A Windows desktop application that helps retail buyers plan stock. Upload a CSV export of past sales, train a
-forecasting model and get 3-, 6- or 12-month predictions as a chart and a table, ready to export to Excel, CSV, PNG or PDF.
+A Windows desktop application that helps retail buyers plan stock. Upload a CSV export or Excel workbook of past
+sales, train a forecasting model and get 3-, 6- or 12-month predictions as a chart and a table, ready to export to
+Excel, CSV, PNG or PDF.
 
 ![Forecast Results (dark theme)](docs/images/forecast-results-dark.png)
 
@@ -34,9 +35,9 @@ Version 1.1.0 (19 December 2026) is the latest version. The [changelog](CHANGELO
 
 ## What it does
 
-1. **Upload CSV.** Drag a sales export onto the dashboard. The service detects the date, units, revenue, product,
-   category and notes columns, even when they are named "Txn Day" or "Qty Shipped". It also detects the file's
-   encoding, delimiter, date formats and number formats, and reports any rows it had to skip.
+1. **Upload CSV.** Drag a sales export or an Excel workbook onto the dashboard. The service detects the date, units,
+   revenue, product, category and notes columns, even when they are named "Txn Day" or "Qty Shipped". It also detects
+   the file's encoding, delimiter, date formats and number formats, and reports any rows it had to skip.
 2. **GPT preprocessing.** A GPT model merges category spellings ("Electronics", "ELEC.", "electronic") and
    classifies free-text store notes as *promotion*, *disruption*, *holiday* or *other*. Monthly promotion and
    disruption intensities become extra regressors for the forecasting model. GPT-2 is built in and works offline;

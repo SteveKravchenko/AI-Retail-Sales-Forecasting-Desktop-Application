@@ -31,6 +31,12 @@ public static class Format
     public static string Percent(double? value, int decimals = 1) =>
         value is null ? "–" : value.Value.ToString("F" + decimals, English) + "%";
 
+    /// <summary>"95%" for a prediction interval width of 0.95.</summary>
+    public static string IntervalPercent(double width) => (width * 100).ToString("0.#", English) + "%";
+
+    /// <summary>"95% prediction interval".</summary>
+    public static string IntervalLabel(double width) => $"{IntervalPercent(width)} prediction interval";
+
     public static string FileSize(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB"];

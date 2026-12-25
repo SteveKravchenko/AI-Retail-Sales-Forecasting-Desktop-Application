@@ -473,7 +473,7 @@
     },
     {
       "id": "T024",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): name the prediction interval a forecast was made with",
       "area": "forecasting",
       "priority": 2,
@@ -495,11 +495,12 @@
         "desktop/src/RetailForecast.Desktop/Views/ForecastView.xaml",
         "docs/api.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-24"
     },
     {
       "id": "T025",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): read Excel workbooks (.xlsx) directly",
       "area": "import",
       "priority": 2,
@@ -520,6 +521,93 @@
         "desktop/src/RetailForecast.Core/ViewModels/DashboardViewModel.cs",
         "desktop/src/RetailForecast.Desktop/Services/WpfServices.cs",
         "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-24"
+    },
+    {
+      "id": "T026",
+      "status": "done",
+      "title": "fix(export): name the model a PDF report was really made with",
+      "area": "export",
+      "priority": 2,
+      "risk": "low",
+      "why": "The footer of every PDF report says 'Prophet time-series model with GPT preprocessing'. A model can be the seasonal-trend fallback (when Prophet cannot fit the series, or when it is chosen), and GPT can be switched off, so a report a buyer passes on can name a model and preprocessing that were not used. Confirmed by reading ForecastExporter.WritePdf (a fixed string) and forecasting._fit_with_fallback.",
+      "accept": [
+        "The PDF footer names the forecast's engine (Prophet or Seasonal trend) and mentions store-note events only when the model used them",
+        "No export claims GPT preprocessing that the forecast does not confirm",
+        "A test covers a seasonal-trend forecast without store-note events"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/Services/ForecastExporter.cs",
+        "desktop/tests/RetailForecast.Core.Tests/ChartAndExportTests.cs"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-24"
+    },
+    {
+      "id": "T027",
+      "status": "todo",
+      "title": "fix(ingest): explain workbook formulas that have no saved value",
+      "area": "import",
+      "priority": 3,
+      "risk": "low",
+      "why": "Workbooks written by scripts and some ERP exports hold formulas without a calculated value. The workbook reader uses saved values only, so those cells are empty and their rows are skipped as 'units were missing, not numeric or impossibly large', with no hint that opening and saving the file in Excel fixes it. Confirmed with an openpyxl-written workbook whose units cell is =1+1: it reads as empty.",
+      "accept": [
+        "When date or units cells are formulas without a saved value, the warning or error says so and suggests opening and saving the workbook in Excel",
+        "Workbooks saved by Excel read as before, without a second pass when nothing is missing",
+        "Tests cover a units column of formulas without values"
+      ],
+      "files": [
+        "backend/app/services/workbook.py",
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_workbook.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T028",
+      "status": "todo",
+      "title": "perf(ingest): read large Excel workbooks faster and in less memory",
+      "area": "performance",
+      "priority": 3,
+      "risk": "medium",
+      "why": "A workbook of 300,000 sales rows (8.5 MB) takes 15.5 s and 319 MB to read, against 0.4 s for the 40,907-row sample as CSV. The 50 MB upload limit allows about 1.8 million rows in a workbook, which would take around 90 s and well over a gigabyte on an office PC that also runs MySQL and GPT-2. Measured with openpyxl's read-only reader through parse_sales_csv on 2026-12-24.",
+      "accept": [
+        "Reading the 300,000-row workbook takes at least 40% less time or memory, with before and after figures in the pull request",
+        "Results stay identical to the CSV reading of the same table, as checked for the sample data",
+        "Very large workbooks fail with a clear message instead of exhausting memory"
+      ],
+      "files": [
+        "backend/app/services/workbook.py",
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_workbook.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T029",
+      "status": "todo",
+      "title": "fix(desktop): mention Excel workbooks wherever the app asks for a sales file",
+      "area": "desktop",
+      "priority": 3,
+      "risk": "low",
+      "why": "Workbooks (.xlsx) can be uploaded since T025, and the drop zone and file dialog say so, but the Upload page title and button ('Upload CSV', 'Upload CSV File'), the dashboard's empty-state text, the 'Upload a sales CSV file first' messages and the About text still say CSV only, so buyers keep saving workbooks as CSV first. Confirmed with a search of desktop/src. Text only: page keys and automation IDs stay.",
+      "accept": [
+        "Buttons, the page title, empty states and messages that ask for a file say 'sales file' or name CSV and Excel",
+        "Automation IDs and the UI smoke test are unchanged",
+        "The user guide and README use the new names, and view model tests cover the changed texts"
+      ],
+      "files": [
+        "desktop/src/RetailForecast.Core/ViewModels/MainViewModel.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/UploadViewModel.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/DashboardViewModel.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/ForecastViewModel.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/Workspace.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/AboutViewModel.cs",
+        "desktop/src/RetailForecast.Desktop/Views/UploadView.xaml",
+        "docs/user-guide.md",
+        "README.md"
       ],
       "dependsOn": []
     }

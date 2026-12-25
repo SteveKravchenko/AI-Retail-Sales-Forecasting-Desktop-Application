@@ -42,7 +42,7 @@
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,24">
                             <controls:IconView Data="{StaticResource Icon.Cloud}" Width="46" Height="46" StrokeThickness="1.6"
                                                Foreground="{DynamicResource Brush.Accent}" />
-                            <TextBlock Text="Drag &amp; drop your CSV file here" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center" />
+                            <TextBlock Text="Drag &amp; drop your CSV or Excel file here" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center" />
                             <TextBlock Text="or" Foreground="{DynamicResource Brush.SubtleText}" Margin="0,6,0,10" HorizontalAlignment="Center" />
                             <Button Style="{StaticResource Button.Primary}" Command="{Binding BrowseCommand}" HorizontalAlignment="Center"
                                     AutomationProperties.AutomationId="UploadCsvButton">
