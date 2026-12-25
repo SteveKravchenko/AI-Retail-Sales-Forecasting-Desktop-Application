@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
+  dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
+  `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook
+  has other sheets, the warnings say which one was read. Password-protected workbooks, Excel 97-2003 files (`.xls`)
+  and damaged workbooks are refused with a message that says how to save them instead. The service needs the
+  `openpyxl` package for this.
 - Sales files saved with Excel's **Save As → Unicode Text (*.txt)** can be uploaded. Excel writes them in UTF-16, and
   they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
   in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary

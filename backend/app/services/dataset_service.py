@@ -139,6 +139,7 @@ def ingest_csv(
     summary["date_format"] = parsed.date_format
     summary["delimiter"] = parsed.delimiter
     summary["encoding"] = parsed.encoding
+    summary["sheet"] = parsed.sheet
     monthly = aggregate_monthly(frame)
     warnings = list(parsed.warnings)
     sale_dates = frame["date"].unique()

@@ -180,8 +180,24 @@ public class ForecastApiClientTests
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("multipart/form-data", request.ContentType);
         Assert.Contains("filename=my_sales.csv", request.Body);
+        Assert.Contains("Content-Type: text/csv", request.Body);
         Assert.Contains("2024-01-01,5", request.Body);
         Assert.Contains("Spring data", request.Body);
+    }
+
+    [Fact]
+    public async Task Workbooks_are_sent_as_excel_files()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("Sales 2024.xlsx");
+        await File.WriteAllBytesAsync(path, new byte[] { 0x50, 0x4B, 0x03, 0x04 });
+        var (api, handler) = Create();
+
+        await api.UploadDatasetAsync(path);
+
+        var body = handler.Requests.Single().Body!;
+        Assert.Contains("Sales 2024.xlsx", body);
+        Assert.Contains("Content-Type: " + ForecastApiClient.XlsxMediaType, body);
     }
 
     [Fact]
