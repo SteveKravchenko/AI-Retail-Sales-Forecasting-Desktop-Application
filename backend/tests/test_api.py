@@ -98,6 +98,17 @@ def test_upload_with_name_and_mapping_override(client):
     assert body["preprocessing"]["column_mapping_methods"] == {"date": "override", "units": "override"}
 
 
+def test_upload_of_excel_unicode_text(client):
+    # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
+    table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")
+    response = upload(client, "\ufeff".encode("utf-16-le") + table.encode("utf-16-le"), "sales.txt")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["row_count"] == 24 and body["rejected_rows"] == 0
+    assert body["preprocessing"]["encoding"] == "utf-16-le"
+    assert body["preprocessing"]["delimiter"] == "\t"
+
+
 @pytest.mark.parametrize(
     "data,filename,form,status,fragment",
     [
@@ -428,6 +439,71 @@ def test_both_unfinished_months_are_left_out(client):
             "January 2022 is left out of training",
             "January 2025 is left out of training",
         ]
+
+
+def forecast_from(client, model: dict, month: str, horizon: int = 3) -> dict:
+    year, number = map(int, month.split("-"))
+    response = client.post(
+        "/api/v1/forecasts",
+        json={"model_id": model["id"], "start_year": year, "start_month": number, "horizon_months": horizon},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_months_left_out_of_training_are_not_shown_as_history_or_actuals(client):
+    # Sales from 28 January 2022 to 10 January 2025: both the first and the last month are unfinished.
+    uploaded, model = train_on(client, [sales_csv(pd.date_range("2022-01-28", "2025-01-10"))])
+    assert model["training_start"] == "2022-02-01" and model["training_end"] == "2024-12-01"
+    assert uploaded["next_forecast_month"] == "2025-01-01"  # January still needs a forecast
+    assert client.get(f"/api/v1/datasets/{uploaded['id']}").json()["next_forecast_month"] == "2025-01-01"
+
+    from_january = forecast_from(client, model, "2025-01")
+    assert from_january["points"][0]["actual"] is None  # ten days of sales are not January's actual
+    assert from_january["history"][-1]["month"] == "2024-12-01"
+
+    back_dated = forecast_from(client, model, "2024-11")
+    assert [p["actual"] is not None for p in back_dated["points"]] == [True, True, False]
+    assert client.get(f"/api/v1/forecasts/{back_dated['id']}").json()["points"] == back_dated["points"]
+
+    from_february = forecast_from(client, model, "2025-02")
+    assert from_february["history"][-1]["month"] == "2024-12-01"  # nor are they history
+
+    near_the_start = forecast_from(client, model, "2022-05")
+    assert [h["month"] for h in near_the_start["history"]] == ["2022-02-01", "2022-03-01", "2022-04-01"]
+
+    export = client.get(f"/api/v1/forecasts/{back_dated['id']}/export.csv").text.splitlines()
+    assert [line.split(",")[0] for line in export[1:]] == ["2024-11", "2024-12", "2025-01"]
+    assert [line.split(",")[-1] != "" for line in export[1:]] == [True, True, False]
+
+
+def test_forecasts_saved_with_an_unfinished_month_as_actual_no_longer_show_it(client):
+    from datetime import date
+
+    from sqlalchemy import update
+
+    from app.models import ForecastPoint
+
+    _, model = train_on(client, [sales_csv(pd.date_range("2022-01-01", "2025-01-10"))])
+    saved = forecast_from(client, model, "2024-12")
+    with client.app.state.ctx.db.session() as session:  # as an earlier version stored it
+        session.execute(
+            update(ForecastPoint)
+            .where(ForecastPoint.forecast_id == saved["id"], ForecastPoint.month == date(2025, 1, 1))
+            .values(actual=3073.0)
+        )
+
+    points = client.get(f"/api/v1/forecasts/{saved['id']}").json()["points"]
+    assert points[0]["actual"] is not None and points[1]["actual"] is None
+    export = client.get(f"/api/v1/forecasts/{saved['id']}/export.csv").text.splitlines()
+    assert export[2].startswith("2025-01,") and export[2].endswith(",")
+
+
+def test_next_forecast_month_follows_a_finished_last_month(client):
+    uploaded, _ = train_on(client, [sales_csv(pd.date_range("2023-01-01", "2024-12-31"))])
+    assert uploaded["next_forecast_month"] == "2025-01-01"
+    uploaded, _ = train_on(client, [sales_csv(pd.date_range("2023-01-01", "2024-12-01", freq="MS"))])
+    assert uploaded["next_forecast_month"] == "2025-01-01"
 
 
 def test_unfinished_first_month_is_judged_for_the_whole_file_not_per_category(client):

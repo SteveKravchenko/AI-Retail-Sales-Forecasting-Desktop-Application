@@ -18,6 +18,9 @@ public static class Fixtures
 
     public static ForecastDetail Forecast3 => Load<ForecastDetail>("forecast_3");
 
+    /// <summary>The service's answer for sales that stop on 10 January 2025, forecast from January.</summary>
+    public static ForecastDetail ForecastAfterUnfinishedMonth => Load<ForecastDetail>("forecast_unfinished_month");
+
     public static DatasetDetail Dataset => Load<DatasetDetail>("dataset_detail");
 
     public static ModelSummary Model => Load<IReadOnlyList<ModelSummary>>("models")[0];

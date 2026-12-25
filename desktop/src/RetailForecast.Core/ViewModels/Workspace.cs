@@ -80,7 +80,18 @@ public sealed partial class Workspace : ObservableObject
     {
         var detail = await _api.GetDatasetAsync(datasetId, ct);
         ActiveDataset = detail;
-        Options.SetDefaultsFrom(detail.DateMax);
+
+        // The service names the first month that still needs a forecast: the last month itself when its sales stop
+        // partway through, because training leaves such a month out. An older service does not say.
+        if (detail.NextForecastMonth is { } next)
+        {
+            Options.SetDefaultStart(next);
+        }
+        else
+        {
+            Options.SetDefaultsFrom(detail.DateMax);
+        }
+
         Settings.ActiveDatasetId = detail.Id;
         SaveSettings();
         await RefreshActiveModelAsync(ct);

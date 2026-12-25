@@ -34,6 +34,20 @@ def _end_month(start: date, horizon: int) -> date:
     return start + relativedelta(months=horizon - 1)
 
 
+def _trained_on(model: TrainedModel | None, month: date) -> bool:
+    """True for a month the model was trained on.
+
+    A first or last month whose sales start or stop partway through is left out of training. Its units are only part
+    of the month's sales, so they are not shown as history or as the actual sales of a forecast month.
+    """
+    return model is None or model.training_start <= month <= model.training_end
+
+
+def _actual(point: ForecastPoint, model: TrainedModel | None) -> float | None:
+    # Forecasts saved by earlier versions may hold the units of a month that was left out.
+    return point.actual if _trained_on(model, point.month) else None
+
+
 def resolve_model(session: Session, request: ForecastRequest) -> TrainedModel:
     if request.model_id is not None:
         model = get_model(session, request.model_id)
@@ -79,7 +93,7 @@ def create_forecast(session: Session, request: ForecastRequest) -> Forecast:
             MonthlySales.dataset_id == model.dataset_id,
             MonthlySales.scope == model.scope,
             MonthlySales.month >= start,
-            MonthlySales.month <= end,
+            MonthlySales.month <= min(end, model.training_end),
         )
     ).all()
     actuals = {m: float(u) for m, u in actual_rows}
@@ -139,17 +153,18 @@ def _summary(forecast: Forecast, dataset_name: str | None, model: TrainedModel |
     )
 
 
-def history_window(session: Session, forecast: Forecast, months: int) -> list[HistoryPoint]:
-    rows = session.execute(
-        select(MonthlySales.month, MonthlySales.units)
-        .where(
-            MonthlySales.dataset_id == forecast.dataset_id,
-            MonthlySales.scope == forecast.scope,
-            MonthlySales.month < forecast.start_month,
-        )
-        .order_by(MonthlySales.month.desc())
-        .limit(months)
-    ).all()
+def history_window(
+    session: Session, forecast: Forecast, months: int, model: TrainedModel | None = None
+) -> list[HistoryPoint]:
+    """Up to *months* months of sales before the forecast starts, leaving out months the model was not trained on."""
+    query = select(MonthlySales.month, MonthlySales.units).where(
+        MonthlySales.dataset_id == forecast.dataset_id,
+        MonthlySales.scope == forecast.scope,
+        MonthlySales.month < forecast.start_month,
+    )
+    if model is not None:
+        query = query.where(MonthlySales.month >= model.training_start, MonthlySales.month <= model.training_end)
+    rows = session.execute(query.order_by(MonthlySales.month.desc()).limit(months)).all()
     return [HistoryPoint(month=m, units=float(u)) for m, u in reversed(rows)]
 
 
@@ -160,8 +175,10 @@ def forecast_detail(session: Session, forecast_id: int, history_months: int = 12
     summary = _summary(forecast, dataset.name if dataset else None, model)
     return ForecastDetail(
         **summary.model_dump(),
-        points=[ForecastPointOut.model_validate(p) for p in forecast.points],
-        history=history_window(session, forecast, history_months),
+        points=[
+            ForecastPointOut.model_validate(p).model_copy(update={"actual": _actual(p, model)}) for p in forecast.points
+        ],
+        history=history_window(session, forecast, history_months, model),
         model_metrics=(model.metrics if model else {}) or {},
         used_llm_features=bool(model and model.use_llm_features),
     )
@@ -193,17 +210,19 @@ def delete_forecast(session: Session, forecast_id: int) -> None:
 
 def export_csv(session: Session, forecast_id: int) -> str:
     forecast = get_forecast(session, forecast_id)
+    model = session.get(TrainedModel, forecast.model_id)
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["Month", "Predicted Sales (Units)", "Lower Bound", "Upper Bound", "Actual Sales (Units)"])
     for p in forecast.points:
+        actual = _actual(p, model)
         writer.writerow(
             [
                 p.month.strftime("%Y-%m"),
                 f"{p.predicted:.0f}",
                 f"{p.lower:.0f}",
                 f"{p.upper:.0f}",
-                "" if p.actual is None else f"{p.actual:.0f}",
+                "" if actual is None else f"{actual:.0f}",
             ]
         )
     return buffer.getvalue()

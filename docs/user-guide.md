@@ -62,7 +62,8 @@ each column, so a column named "Day" full of numbers is not mistaken for dates.
 
 The parser accepts:
 
-- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings;
+- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
+  **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
@@ -87,12 +88,15 @@ a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
-sales are still stored and shown. If the month is in fact complete, add a row with 0 units dated on its last day and
-upload the file again. A file with one row per month is always taken as complete, so leave the current month out of it
+sales are still stored, and the dataset's date range includes them. Forecasts leave the month out of their history and
+actual sales, in the chart and in every export, and **Start Month** defaults to it, because it still needs a forecast.
+If the month is in fact complete, add a row with 0 units dated on its last day and upload the file again. A file with
+one row per month is always taken as complete, whatever day each row is dated, so leave the current month out of it
 until the month is over.
 
 **A first month that starts partway through**, as in an export of "the last two years" made on the 17th, would look like
-a slump in sales too, so it is also left out of training and named in the upload's warnings. If nothing was sold before
+a slump in sales too, so it is also left out of training, left out of forecast history and named in the upload's
+warnings. If nothing was sold before
 the first date in the file, add a row with 0 units dated on the 1st of that month and upload the file again.
 
 **Store notes** help the forecast. Short free-text remarks such as "Spring clearance -30%", "Out of stock, DC
@@ -156,7 +160,8 @@ Forecasts always use the newest model for the chosen dataset and products.
 ![Forecast Results](images/forecast-results-dark.png)
 
 1. Pick the **Start Month** (click it to open a month grid with year arrows), the **Duration** (3, 6 or 12 months)
-   and the **Products** (all, or one category).
+   and the **Products** (all, or one category). The Start Month begins at the first month that still needs a
+   forecast: the month after the last sale, or an unfinished last month.
 2. Click **Generate**.
 
 The **Sales Forecast** chart shows recent history as a solid blue line and the forecast as a dashed green line,

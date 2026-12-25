@@ -73,6 +73,11 @@ class DatasetDetail(DatasetSummary):
     preprocessing: dict
     warnings: list[str]
     categories: list[str] = Field(default_factory=list)
+    next_forecast_month: date | None = Field(
+        default=None,
+        description="The first month that still needs a forecast: the month after the last sale, or the last month "
+        "itself when its sales stop partway through and it was left out of training.",
+    )
 
 
 class MonthlyPoint(ApiModel):

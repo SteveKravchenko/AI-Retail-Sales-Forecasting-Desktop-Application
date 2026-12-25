@@ -135,11 +135,15 @@ public sealed partial class ForecastOptions : ObservableObject
     }
 
     /// <summary>Default the start to the month after the last month of history.</summary>
-    public void SetDefaultsFrom(DateOnly lastHistoryDay)
+    public void SetDefaultsFrom(DateOnly lastHistoryDay) =>
+        SetDefaultStart(new DateOnly(lastHistoryDay.Year, lastHistoryDay.Month, 1).AddMonths(1));
+
+    /// <summary>Default the start to the month of <paramref name="month"/>, the first month that still needs a forecast.</summary>
+    public void SetDefaultStart(DateOnly month)
     {
-        var next = new DateOnly(lastHistoryDay.Year, lastHistoryDay.Month, 1).AddMonths(1);
-        SetYearRange(next.Year - 2, next.Year + 3);
-        StartMonthDate = next;
+        var first = new DateOnly(month.Year, month.Month, 1);
+        SetYearRange(first.Year - 2, first.Year + 3);
+        StartMonthDate = first;
     }
 
     private void SetYearRange(int from, int to)

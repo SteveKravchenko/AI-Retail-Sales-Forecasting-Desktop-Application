@@ -84,7 +84,7 @@ backend/app/
 
 ```mermaid
 flowchart TD
-    A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, cp1252, Latin-1)"]
+    A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, UTF-16/BOM, cp1252, Latin-1)"]
     B --> C["Sniff delimiter<br/>, ; tab |"]
     C --> D["Map headers to fields<br/>synonyms → fuzzy match → GPT match,<br/>checked against column contents"]
     D --> E["Parse dates and numbers<br/>(ISO/US/EU, currencies, separators)"]

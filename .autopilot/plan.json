@@ -245,7 +245,7 @@
         "backend/sql/schema.mysql.sql"
       ],
       "dependsOn": [],
-      "doneOn": "2026-12-22"
+      "doneOn": "2026-12-24"
     },
     {
       "id": "T013",
@@ -271,7 +271,7 @@
     },
     {
       "id": "T014",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): open Excel's Unicode Text exports",
       "area": "import",
       "priority": 2,
@@ -286,7 +286,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-23"
     },
     {
       "id": "T015",
@@ -369,7 +370,7 @@
     },
     {
       "id": "T019",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): do not show an unfinished month as a drop in sales",
       "area": "forecasting",
       "priority": 2,
@@ -387,11 +388,12 @@
       ],
       "dependsOn": [
         "T003"
-      ]
+      ],
+      "doneOn": "2026-12-23"
     },
     {
       "id": "T020",
-      "status": "todo",
+      "status": "blocked",
       "title": "fix(desktop): show the warnings that come with a trained model",
       "area": "forecasting",
       "priority": 2,
@@ -407,11 +409,12 @@
         "desktop/src/RetailForecast.Core/ViewModels/DashboardViewModel.cs",
         "desktop/src/RetailForecast.Desktop/Views/TrainModelView.xaml"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "note": "Left for the owner on 2026-12-23: this adds a warnings list to the Train Model page, and the scheduled cloud run cannot build the desktop app (no .NET SDK, NuGet blocked) or download the CI screenshots to look at it (GitHub artifact storage is blocked). Set it back to todo for a run that can build and see the WPF window."
     },
     {
       "id": "T021",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): never take a one-row-per-month file for an unfinished last month",
       "area": "forecasting",
       "priority": 2,
@@ -428,7 +431,8 @@
       ],
       "dependsOn": [
         "T018"
-      ]
+      ],
+      "doneOn": "2026-12-23"
     },
     {
       "id": "T022",
@@ -464,6 +468,58 @@
       ],
       "files": [
         "backend/tests/test_database.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T024",
+      "status": "todo",
+      "title": "fix(forecast): name the prediction interval a forecast was made with",
+      "area": "forecasting",
+      "priority": 2,
+      "risk": "low",
+      "why": "Settings lets the buyer choose an 80%, 90% or 95% prediction interval, and training uses that choice (model params interval_width), but the Forecast page always says '80% prediction interval' (ForecastView.xaml tooltip and hint) and the exported chart's legend calls the band 'Confidence interval'. With 95% chosen, the buyer is told the band is narrower in probability than it is. Confirmed by reading SettingsViewModel.IntervalOptions, routes.train (interval_width=server.interval_width) and the hard-coded XAML strings. The change is to bound text only, no new controls.",
+      "accept": [
+        "The forecast response says which interval width its model used",
+        "The Forecast page tooltip and hint, the exported chart legend and the Excel and PDF exports name that width, e.g. '95% prediction interval'",
+        "Forecasts from models trained before this change still read as 80%",
+        "API and view model tests cover a 95% model"
+      ],
+      "files": [
+        "backend/app/schemas.py",
+        "backend/app/services/forecast_service.py",
+        "desktop/src/RetailForecast.Core/Models/ApiModels.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/ForecastViewModel.cs",
+        "desktop/src/RetailForecast.Core/Charts/ForecastChartBuilder.cs",
+        "desktop/src/RetailForecast.Core/Services/ForecastExporter.cs",
+        "desktop/src/RetailForecast.Desktop/Views/ForecastView.xaml",
+        "docs/api.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T025",
+      "status": "todo",
+      "title": "feat(ingest): read Excel workbooks (.xlsx) directly",
+      "area": "import",
+      "priority": 2,
+      "risk": "medium",
+      "why": "Buyers keep their sales in Excel, but an .xlsx file is refused: the service answers 'Only .csv, .tsv or .txt files can be uploaded.', the app's file check says 'Please choose a .csv file' (although .txt and .tsv are accepted too), and dragging a workbook onto the dashboard is silently refused. Saving as CSV first is an extra step that loses nothing only if the buyer picks the right CSV flavour. Confirmed by reading routes.ALLOWED_EXTENSIONS and DashboardViewModel.IsSupportedFile. Needs openpyxl, so the PyInstaller spec in backend/packaging may need it too, which makes the pull request wait for the owner.",
+      "accept": [
+        "The first worksheet of an .xlsx file is read like a CSV, with Excel dates and numbers parsed correctly",
+        "A workbook with several sheets says which one was read in the upload's warnings",
+        "Password-protected or corrupt workbooks get a clear 422 message",
+        "The app's file dialog and drag and drop accept .xlsx, and the message for other files names every accepted type",
+        "Tests cover dates, numbers, empty rows and a corrupt file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/app/api/routes.py",
+        "backend/requirements.txt",
+        "backend/tests/test_csv_ingest.py",
+        "desktop/src/RetailForecast.Core/ViewModels/DashboardViewModel.cs",
+        "desktop/src/RetailForecast.Desktop/Services/WpfServices.cs",
+        "docs/user-guide.md"
       ],
       "dependsOn": []
     }

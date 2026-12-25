@@ -157,7 +157,10 @@ def find_unfinished_month(sale_dates: Iterable[date]) -> UnfinishedMonth | None:
     the last month is compared with the six before it. It is unfinished when both are true:
 
     * the next sale was due before the month ended, with three days of grace for closing days
-    * its sales stop earlier in the month than they usually do, which keeps files with one date per month
+    * its sales stop earlier in the month than they usually do
+
+    When the months before it usually have a single date, each row holds a month's sales, whatever its day, so the last
+    month is whole.
     """
     days = _sale_days(sale_dates)
     months = days.dt.to_period("M")
@@ -165,6 +168,8 @@ def find_unfinished_month(sale_dates: Iterable[date]) -> UnfinishedMonth | None:
     if len(recent) < 2:
         return None
     days = days[months >= recent[0]]
+    if days.groupby(months).size().iloc[:-1].median() <= 1:
+        return None
     last_sale = days.iloc[-1]
     usual_last_day = float(days.groupby(months).max().iloc[:-1].dt.day.median())
     days_left = last_sale.days_in_month - last_sale.day

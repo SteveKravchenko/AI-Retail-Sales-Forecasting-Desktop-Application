@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
   failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
   version. On a shared MySQL server only one PC upgrades at a time.
+- Sales files saved with Excel's **Save As → Unicode Text (*.txt)** can be uploaded. Excel writes them in UTF-16, and
+  they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
+  in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
+  files are still refused.
 
 ### Changed
 
@@ -26,6 +30,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A month that is left out of training because its sales stop (or start) partway through no longer shows as a drop
+  in sales. Forecasts used to return it as ordinary history and as an actual: with sales up to 10 January, a forecast
+  from January compared 18,564 predicted units with 6,002 "actual" ones. Now the history and actual sales of a
+  forecast, in the chart, the table and every export, cover only the months the model was trained on, also for
+  forecasts saved earlier. **Start Month** defaults to the unfinished month, which still needs a forecast, instead of
+  the month after it; the dataset's `next_forecast_month` names it.
+- A file with one row per month, each holding the month's total, no longer loses its newest month when the rows are
+  dated on varying days. A last row dated early in the month, such as 1 December after rows dated 18 November and
+  19 October, was taken for an unfinished month and left out of training, and the buyer was told to add a row they did
+  not need. When the months before it usually have a single date, the last month is now always whole, as the first
+  month already was. In a simulation of one random date per month, 4 of 1,000 three-year files and 203 of 7,000
+  shorter ones used to lose their last month; none do now. Daily and weekly files that stop partway through a month
+  are still caught.
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,
   and the buyer was only told that it "exited with code 1" and to read a log file. With the default address the app
   now picks a free port on the computer and connects there; About shows the address in use. An address typed in
