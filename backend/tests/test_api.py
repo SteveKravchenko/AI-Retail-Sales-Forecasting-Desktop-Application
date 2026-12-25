@@ -619,6 +619,29 @@ def test_forecast_history_export_and_delete(client, dataset, model):
     assert client.get("/api/v1/forecasts").json()["total"] == 1
 
 
+def test_forecast_names_the_interval_its_model_was_trained_with(client):
+    from app.models import TrainedModel
+
+    rows = [sales_csv(pd.date_range("2022-01-01", "2024-12-31"))]
+    _, at_80 = train_on(client, rows)
+    assert client.put("/api/v1/settings", json={"interval_width": 0.95}).status_code == 200
+    _, at_95 = train_on(client, rows)
+    assert at_80["params"]["interval_width"] == 0.8 and at_95["params"]["interval_width"] == 0.95
+
+    narrow = forecast_from(client, at_80, "2025-01")
+    wide = forecast_from(client, at_95, "2025-01")
+    assert narrow["interval_width"] == 0.8
+    assert wide["interval_width"] == 0.95
+    assert client.get(f"/api/v1/forecasts/{wide['id']}").json()["interval_width"] == 0.95
+    assert sum(p["upper"] - p["lower"] for p in wide["points"]) > sum(p["upper"] - p["lower"] for p in narrow["points"])
+
+    # Models saved without the width were trained and forecast with the 80% default.
+    with client.app.state.ctx.db.session() as session:
+        model = session.get(TrainedModel, at_95["id"])
+        model.params = {key: value for key, value in model.params.items() if key != "interval_width"}
+    assert client.get(f"/api/v1/forecasts/{wide['id']}").json()["interval_width"] == 0.8
+
+
 def test_delete_model_and_dataset_cascade(client, dataset, model):
     client.post("/api/v1/forecasts", json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": 1})
     assert client.delete(f"/api/v1/models/{model['id']}").status_code == 204

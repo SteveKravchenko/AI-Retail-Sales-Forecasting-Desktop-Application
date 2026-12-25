@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Forecast page and exports name the prediction interval the forecast's model was trained with. With 90% or 95%
+  chosen in Settings, the bands were that wide, but the tooltips and the note under the table still said "80%
+  prediction interval" and the legend of the exported chart said "Confidence interval". Now the tooltips, the note,
+  the chart legend, the Excel *Forecast* sheet (a new *Prediction interval* row) and the PDF table headings say, for
+  example, "95%". Forecast responses have a new `interval_width` field; models that did not record a width read as 80%,
+  the width they were trained with.
 - A month that is left out of training because its sales stop (or start) partway through no longer shows as a drop
   in sales. Forecasts used to return it as ordinary history and as an actual: with sales up to 10 January, a forecast
   from January compared 18,564 predicted units with 6,002 "actual" ones. Now the history and actual sales of a

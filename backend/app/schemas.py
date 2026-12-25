@@ -180,6 +180,8 @@ class ForecastDetail(ForecastSummary):
     history: list[HistoryPoint]
     model_metrics: dict = Field(default_factory=dict)
     used_llm_features: bool = False
+    # Probability that a month's sales fall between lower and upper: the interval the model was trained with.
+    interval_width: float = 0.8
 
 
 class ForecastList(ApiModel):

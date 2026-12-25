@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RetailForecast.Core.Models;
 using RetailForecast.Core.Services;
 
@@ -94,6 +95,19 @@ public class ForecastApiClientTests
         Assert.All(forecast.Points, p => Assert.InRange(p.Predicted, p.Lower, p.Upper));
         Assert.NotEmpty(forecast.History);
         Assert.True(forecast.UsedLlmFeatures);
+        Assert.Equal(0.8, forecast.IntervalWidth); // captured from a service that did not send interval_width
+    }
+
+    [Fact]
+    public async Task Forecast_says_which_prediction_interval_its_model_used()
+    {
+        var json = JsonNode.Parse(Fixtures.Json("forecast_12"))!;
+        json["interval_width"] = 0.95;
+        var (api, _) = Create(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/forecasts/3", json.ToJsonString()));
+
+        var forecast = await api.GetForecastAsync(3);
+
+        Assert.Equal(0.95, forecast.IntervalWidth);
     }
 
     [Fact]

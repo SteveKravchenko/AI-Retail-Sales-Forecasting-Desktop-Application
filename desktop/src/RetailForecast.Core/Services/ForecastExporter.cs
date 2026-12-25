@@ -28,6 +28,9 @@ public sealed class ForecastExporter : IForecastExporter
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
+    internal const string PredictionIntervalLabel = "Prediction interval";
+    private const string TotalPredictedLabel = "Total predicted units";
+
     public static string Extension(ExportFormat format) => format switch
     {
         ExportFormat.Csv => ".csv",
@@ -112,7 +115,8 @@ public sealed class ForecastExporter : IForecastExporter
             ("Duration", Format.HorizonLabel(forecast.HorizonMonths)),
             ("Model", $"{Format.EngineLabel(forecast.Engine)}{(forecast.UsedLlmFeatures ? " + store-note events" : string.Empty)}"),
             ("Model accuracy (hold-out)", Format.Percent(forecast.Accuracy)),
-            ("Total predicted units", Math.Round(forecast.TotalPredicted)),
+            (PredictionIntervalLabel, Format.IntervalPercent(forecast.IntervalWidth)),
+            (TotalPredictedLabel, Math.Round(forecast.TotalPredicted)),
             ("Generated", Format.Timestamp(forecast.CreatedAt)),
         };
         for (var i = 0; i < meta.Length; i++)
@@ -120,9 +124,11 @@ public sealed class ForecastExporter : IForecastExporter
             sheet.Cell(3 + i, 1).Value = meta[i].Label;
             sheet.Cell(3 + i, 1).Style.Font.SetBold();
             sheet.Cell(3 + i, 2).Value = meta[i].Value;
+            if (meta[i].Label == TotalPredictedLabel)
+            {
+                sheet.Cell(3 + i, 2).Style.NumberFormat.Format = "#,##0";
+            }
         }
-
-        sheet.Cell(9, 2).Style.NumberFormat.Format = "#,##0";
 
         var headerRow = 4 + meta.Length;
         string[] headers = ["Month", "Predicted Sales (Units)", "Lower Bound", "Upper Bound", "Actual Sales (Units)"];
@@ -174,6 +180,13 @@ public sealed class ForecastExporter : IForecastExporter
         history.Column(1).Width = 14;
         history.Column(2).Width = 22;
         workbook.SaveAs(path);
+    }
+
+    /// <summary>Column headings of the PDF report's table; the bounds name their interval, such as "Lower (95%)".</summary>
+    internal static IReadOnlyList<string> PdfTableHeaders(ForecastDetail forecast)
+    {
+        var interval = Format.IntervalPercent(forecast.IntervalWidth);
+        return ["Month", "Predicted (Units)", $"Lower ({interval})", $"Upper ({interval})", "Actual"];
     }
 
     private static void WritePng(ForecastDetail forecast, string path, ChartPalette palette)
@@ -240,10 +253,10 @@ public sealed class ForecastExporter : IForecastExporter
 
         // Table
         float[] columns = [margin, margin + 130, margin + 260, margin + 360, margin + 440];
-        string[] headers = ["Month", "Predicted (Units)", "Lower", "Upper", "Actual"];
+        var headers = PdfTableHeaders(forecast);
         const float rowHeight = 18f;
         canvas.DrawRect(margin, y - 12, pageWidth - 2 * margin, rowHeight, headerFill);
-        for (var c = 0; c < headers.Length; c++)
+        for (var c = 0; c < headers.Count; c++)
         {
             canvas.DrawText(headers[c], columns[c] + 6, y, boldPaint);
         }
