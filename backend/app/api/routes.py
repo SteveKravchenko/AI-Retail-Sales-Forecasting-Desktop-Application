@@ -37,7 +37,8 @@ from ..services.settings_service import update_server_settings
 
 router = APIRouter()
 
-ALLOWED_EXTENSIONS = (".csv", ".txt", ".tsv")
+ALLOWED_EXTENSIONS = (".csv", ".txt", ".tsv", ".xlsx")
+OLD_EXCEL_EXTENSIONS = (".xls", ".xlsb")
 
 
 # ------------------------------------------------------------------ health
@@ -70,14 +71,19 @@ def health(ctx: AppContext = Depends(get_ctx)) -> HealthResponse:
 
 @router.post("/datasets", response_model=DatasetDetail, status_code=201, tags=["datasets"])
 async def upload_dataset(
-    file: UploadFile = File(..., description="Historical sales CSV file"),
+    file: UploadFile = File(..., description="Historical sales: a CSV, TSV or text file, or an Excel workbook (.xlsx)"),
     name: str | None = Form(default=None),
     column_mapping: str | None = Form(default=None, description='JSON object, e.g. {"date": "Day"}'),
     ctx: AppContext = Depends(get_ctx),
 ) -> DatasetDetail:
     filename = file.filename or "upload.csv"
+    if filename.lower().endswith(OLD_EXCEL_EXTENSIONS):
+        raise UnprocessableError(
+            "This kind of Excel file cannot be read. Open it in Excel, save it as an Excel Workbook (.xlsx) or as CSV, "
+            "and upload it again."
+        )
     if not filename.lower().endswith(ALLOWED_EXTENSIONS):
-        raise UnprocessableError("Only .csv, .tsv or .txt files can be uploaded.")
+        raise UnprocessableError("Only .csv, .tsv, .txt or .xlsx (Excel workbook) files can be uploaded.")
     limit = ctx.settings.max_upload_bytes
     data = await file.read(limit + 1)
     if len(data) > limit:

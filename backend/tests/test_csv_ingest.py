@@ -292,6 +292,42 @@ def test_invalid_files(data, message):
         parse_sales_csv(data)
 
 
+def _excel_unicode_text(encoding: str) -> bytes:
+    """A file as Excel's "Unicode Text" option saves it: a byte order mark, tabs and Windows line endings."""
+    rows = ["Date\tProduct\tQuantité", "2024-01-31\tCafé crème\t1250", "2024-02-29\tZürich mug\t980", ""]
+    return "\ufeff".encode(encoding) + "\r\n".join(rows).encode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_excel_unicode_text_is_read_in_both_byte_orders(encoding):
+    parsed = parse_sales_csv(_excel_unicode_text(encoding))
+    assert parsed.encoding == encoding
+    assert parsed.delimiter == "\t"
+    assert parsed.column_mapping["units"] == "Quantité"
+    assert parsed.frame["units"].tolist() == [1250.0, 980.0]
+    assert parsed.frame["product"].tolist() == ["Café crème", "Zürich mug"]
+    assert parsed.rejected_rows == 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xff\xfe" + b"\x00\x00\x00\x00" * 20,  # a byte order mark followed by zero bytes
+        b"\xff\xfe\x00\x00" + "Date\tUnits\n".encode("utf-32-le"),  # UTF-32, which Excel does not save
+        "\ufeffDate\tUnits\n2024-01-01\t5\n".encode("utf-16-le") + b"\x00",  # cut off in the middle of a character
+        b"\xff\xfe" + "Date,Units\n2024-01-01,5\n".encode("utf-16-le") + b"\x00\xd8",  # a broken surrogate pair
+    ],
+)
+def test_binary_files_are_still_refused(data):
+    with pytest.raises(CsvValidationError, match="binary file"):
+        parse_sales_csv(data)
+
+
+def test_utf16_file_with_only_a_byte_order_mark_is_empty():
+    with pytest.raises(CsvValidationError, match="empty"):
+        parse_sales_csv("\ufeff \r\n".encode("utf-16-le"))
+
+
 def test_negative_units_and_future_rows_warned():
     data = b"Date,Units\n2024-01-01,10\n2024-01-02,-2\n2999-01-01,5\n"
     parsed = parse_sales_csv(data)

@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
+  dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
+  `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook
+  has other sheets, the warnings say which one was read. Password-protected workbooks, Excel 97-2003 files (`.xls`)
+  and damaged workbooks are refused with a message that says how to save them instead. The service needs the
+  `openpyxl` package for this.
+- Sales files saved with Excel's **Save As → Unicode Text (*.txt)** can be uploaded. Excel writes them in UTF-16, and
+  they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
+  in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
+  files are still refused.
+
 ### Changed
 
 - Training reports an accuracy you can rely on. The configurations used to be scored on the last hold-out months and
@@ -20,6 +33,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
+  GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
+  sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with
+  store-note events", as the Model line of the report and of the Excel export already did.
+- The Forecast page and exports name the prediction interval the forecast's model was trained with. With 90% or 95%
+  chosen in Settings, the bands were that wide, but the tooltips and the note under the table still said "80%
+  prediction interval" and the legend of the exported chart said "Confidence interval". Now the tooltips, the note,
+  the chart legend, the Excel *Forecast* sheet (a new *Prediction interval* row) and the PDF table headings say, for
+  example, "95%". Forecast responses have a new `interval_width` field; models that did not record a width read as 80%,
+  the width they were trained with.
+- A month that is left out of training because its sales stop (or start) partway through no longer shows as a drop
+  in sales. Forecasts used to return it as ordinary history and as an actual: with sales up to 10 January, a forecast
+  from January compared 18,564 predicted units with 6,002 "actual" ones. Now the history and actual sales of a
+  forecast, in the chart, the table and every export, cover only the months the model was trained on, also for
+  forecasts saved earlier. **Start Month** defaults to the unfinished month, which still needs a forecast, instead of
+  the month after it; the dataset's `next_forecast_month` names it.
+- A file with one row per month, each holding the month's total, no longer loses its newest month when the rows are
+  dated on varying days. A last row dated early in the month, such as 1 December after rows dated 18 November and
+  19 October, was taken for an unfinished month and left out of training, and the buyer was told to add a row they did
+  not need. When the months before it usually have a single date, the last month is now always whole, as the first
+  month already was. In a simulation of one random date per month, 4 of 1,000 three-year files and 203 of 7,000
+  shorter ones used to lose their last month; none do now. Daily and weekly files that stop partway through a month
+  are still caught.
 - The app starts the forecasting service even when another program uses port 8000. The service used to exit at once,
   and the buyer was only told that it "exited with code 1" and to read a log file. With the default address the app
   now picks a free port on the computer and connects there; About shows the address in use. An address typed in

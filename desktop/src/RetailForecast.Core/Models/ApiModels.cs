@@ -94,7 +94,8 @@ public sealed record DatasetDetail(
     IReadOnlyDictionary<string, string> ColumnMapping,
     PreprocessingSummary Preprocessing,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<string> Categories)
+    IReadOnlyList<string> Categories,
+    DateOnly? NextForecastMonth = null)
     : DatasetSummary(Id, Name, OriginalFilename, SizeBytes, RowCount, RejectedRows, ProductCount, CategoryCount,
         DateMin, DateMax, TotalUnits, MonthCount, CreatedAt);
 
@@ -207,7 +208,10 @@ public sealed record ForecastDetail(
     IReadOnlyList<ForecastPoint> Points,
     IReadOnlyList<HistoryPoint> History,
     ModelMetrics? ModelMetrics,
-    bool UsedLlmFeatures)
+    bool UsedLlmFeatures,
+    // The prediction interval Lower and Upper cover, as the model was trained: 0.95 for 95%.
+    // Older services do not send it; 80% is the width they train with unless Settings changed it.
+    double IntervalWidth = 0.8)
     : ForecastSummary(Id, DatasetId, DatasetName, ModelId, Scope, StartMonth, EndMonth, HorizonMonths,
         TotalPredicted, Engine, Accuracy, Mape, CreatedAt);
 

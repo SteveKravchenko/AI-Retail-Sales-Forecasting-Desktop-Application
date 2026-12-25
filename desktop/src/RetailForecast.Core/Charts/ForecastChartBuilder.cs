@@ -46,12 +46,14 @@ public static class ForecastChartBuilder
 {
     public const string HistoricalTitle = "Historical Sales";
     public const string ForecastTitle = "Forecasted Sales";
-    public const string BandTitle = "Confidence interval";
+
+    /// <summary>The band's legend entry, such as "95% prediction interval".</summary>
+    public static string BandTitle(ForecastDetail forecast) => Format.IntervalLabel(forecast.IntervalWidth);
 
     /// <summary>
     /// Builds the "Sales Forecast" chart: historical months (solid line) followed by the
     /// forecast months (dashed line, joined to the last historical point) and the
-    /// confidence band.
+    /// prediction interval band.
     /// </summary>
     public static PlotModel Build(ForecastDetail forecast, ChartPalette palette, bool forExport = false)
     {
@@ -137,7 +139,7 @@ public static class ForecastChartBuilder
         {
             var band = new AreaSeries
             {
-                Title = forExport ? BandTitle : null,
+                Title = forExport ? BandTitle(forecast) : null,
                 Color = OxyColors.Transparent,
                 Color2 = OxyColors.Transparent,
                 Fill = palette.Band,

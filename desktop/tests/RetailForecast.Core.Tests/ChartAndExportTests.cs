@@ -61,6 +61,16 @@ public class ForecastChartBuilderTests
         Assert.Equal(ChartPalette.Light.Background, model.Background);
     }
 
+    [Fact]
+    public void Export_legend_names_the_prediction_interval()
+    {
+        static string? BandTitle(PlotModel model) => model.Series.OfType<AreaSeries>().Single().Title;
+
+        Assert.Equal("95% prediction interval", BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3 with { IntervalWidth = 0.95 }, ChartPalette.Light, forExport: true)));
+        Assert.Equal("80% prediction interval", BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3, ChartPalette.Light, forExport: true)));
+        Assert.Null(BandTitle(ForecastChartBuilder.Build(Fixtures.Forecast3, ChartPalette.Light))); // the page has its own legend
+    }
+
     [Theory]
     [InlineData(0, 10)]
     [InlineData(7, 8)]
@@ -87,6 +97,27 @@ public class ForecastChartBuilderTests
     }
 
     [Fact]
+    public void Unfinished_last_month_is_not_drawn_as_a_drop_in_sales()
+    {
+        // Sales stop on 10 January 2025. Those ten days are neither history nor January's actual, so the history line
+        // ends with December's whole month and January shows only its forecast.
+        var forecast = Fixtures.ForecastAfterUnfinishedMonth;
+
+        var model = ForecastChartBuilder.Build(forecast, ChartPalette.Light);
+
+        var labels = model.Axes.OfType<CategoryAxis>().Single().ItemsSource.Cast<string>().ToList();
+        var lines = model.Series.OfType<LineSeries>().Where(s => s is not AreaSeries).ToList();
+        var historical = lines.Single(s => s.Title == ForecastChartBuilder.HistoricalTitle);
+        var predicted = lines.Single(s => s.Title == ForecastChartBuilder.ForecastTitle);
+        Assert.Equal("Dec 2024", labels[(int)historical.Points[^1].X]);
+        Assert.Equal(39582, historical.Points[^1].Y);
+        Assert.Equal(historical.Points[^1], predicted.Points[0]);
+        Assert.Equal("Jan 2025", labels[(int)predicted.Points[1].X]);
+        Assert.Equal(18564, predicted.Points[1].Y);
+        Assert.Single(labels, l => l == "Jan 2025");
+    }
+
+    [Fact]
     public void Palettes_follow_the_theme()
     {
         Assert.Same(ChartPalette.Dark, ChartPalette.For(AppTheme.Dark));
@@ -108,6 +139,24 @@ public class ForecastExporterTests
         Assert.Equal("Month,Predicted Sales (Units),Lower Bound,Upper Bound,Actual Sales (Units)", lines[0]);
         Assert.Equal("2025-01,19224,18916,19513,", lines[1]);
         Assert.Equal(1 + forecast.Points.Count, lines.Count);
+    }
+
+    [Fact]
+    public void Exports_leave_out_the_unfinished_last_month()
+    {
+        var forecast = Fixtures.ForecastAfterUnfinishedMonth;
+
+        var lines = ForecastExporter.ToCsv(forecast).TrimEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        Assert.StartsWith("2025-01,18564,", lines[1]);
+        Assert.EndsWith(",", lines[1]); // no actual for the ten days of January
+
+        using var dir = new TempDir();
+        var path = dir.File("forecast.xlsx");
+        _exporter.Export(forecast, ExportFormat.Excel, path, ChartPalette.Light);
+        using var workbook = new XLWorkbook(path);
+        var last = workbook.Worksheet("History").LastRowUsed()!;
+        Assert.Equal(new DateTime(2024, 12, 1), last.Cell(1).GetDateTime());
+        Assert.Equal(39582, last.Cell(2).GetDouble());
     }
 
     [Fact]
@@ -145,6 +194,41 @@ public class ForecastExporterTests
         var first = sheet.Row(headerRow.RowNumber() + 1);
         Assert.Equal(19224, first.Cell(2).GetDouble());
         Assert.Equal(forecast.History.Count + 1, workbook.Worksheet("History").RowsUsed().Count());
+    }
+
+    [Fact]
+    public void Excel_and_pdf_reports_name_the_prediction_interval()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("forecast.xlsx");
+        var forecast = Fixtures.Forecast12 with { IntervalWidth = 0.95 };
+
+        _exporter.Export(forecast, ExportFormat.Excel, path, ChartPalette.Light);
+
+        using var workbook = new XLWorkbook(path);
+        var rows = workbook.Worksheet("Forecast").RowsUsed().ToList();
+        Assert.Equal("95%", rows.Single(r => r.Cell(1).GetString() == "Prediction interval").Cell(2).GetString());
+        Assert.Equal(334659, rows.Single(r => r.Cell(1).GetString() == "Total predicted units").Cell(2).GetDouble());
+        Assert.Equal(19224, rows[rows.FindIndex(r => r.Cell(1).GetString() == "Month") + 1].Cell(2).GetDouble());
+
+        Assert.Equal(
+            new[] { "Month", "Predicted (Units)", "Lower (95%)", "Upper (95%)", "Actual" },
+            ForecastExporter.PdfTableHeaders(forecast).ToArray());
+        Assert.Equal("Lower (80%)", ForecastExporter.PdfTableHeaders(Fixtures.Forecast12)[2]);
+    }
+
+    [Fact]
+    public void Pdf_footer_names_the_model_that_made_the_forecast()
+    {
+        var prophet = Fixtures.Forecast12; // Prophet with store-note events
+        Assert.StartsWith("Generated ", ForecastExporter.PdfFooter(prophet));
+        Assert.EndsWith(" by Retail Sales Forecasting · Prophet model with store-note events", ForecastExporter.PdfFooter(prophet));
+
+        // The fallback when Prophet cannot fit the series, without store-note events.
+        var footer = ForecastExporter.PdfFooter(prophet with { Engine = "seasonal_trend", UsedLlmFeatures = false });
+        Assert.EndsWith(" by Retail Sales Forecasting · Seasonal trend model", footer);
+        Assert.DoesNotContain("Prophet", footer);
+        Assert.DoesNotContain("GPT", footer);
     }
 
     [Fact]

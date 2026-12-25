@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RetailForecast.Core.Models;
 using RetailForecast.Core.Services;
 
@@ -51,6 +52,7 @@ public class ForecastApiClientTests
         Assert.Equal(48, dataset.MonthCount);
         Assert.Equal(new DateOnly(2021, 1, 1), dataset.DateMin);
         Assert.Equal(new DateOnly(2024, 12, 31), dataset.DateMax);
+        Assert.Equal(new DateOnly(2025, 1, 1), dataset.NextForecastMonth);
         Assert.Equal("Units Sold", dataset.ColumnMapping["units"]);
         Assert.Equal(6, dataset.Categories.Count);
         Assert.True(dataset.Preprocessing.UsedGpt2);
@@ -93,6 +95,19 @@ public class ForecastApiClientTests
         Assert.All(forecast.Points, p => Assert.InRange(p.Predicted, p.Lower, p.Upper));
         Assert.NotEmpty(forecast.History);
         Assert.True(forecast.UsedLlmFeatures);
+        Assert.Equal(0.8, forecast.IntervalWidth); // captured from a service that did not send interval_width
+    }
+
+    [Fact]
+    public async Task Forecast_says_which_prediction_interval_its_model_used()
+    {
+        var json = JsonNode.Parse(Fixtures.Json("forecast_12"))!;
+        json["interval_width"] = 0.95;
+        var (api, _) = Create(FakeHttpHandler.WithSampleData().OnJson(HttpMethod.Get, "api/v1/forecasts/3", json.ToJsonString()));
+
+        var forecast = await api.GetForecastAsync(3);
+
+        Assert.Equal(0.95, forecast.IntervalWidth);
     }
 
     [Fact]
@@ -165,8 +180,24 @@ public class ForecastApiClientTests
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("multipart/form-data", request.ContentType);
         Assert.Contains("filename=my_sales.csv", request.Body);
+        Assert.Contains("Content-Type: text/csv", request.Body);
         Assert.Contains("2024-01-01,5", request.Body);
         Assert.Contains("Spring data", request.Body);
+    }
+
+    [Fact]
+    public async Task Workbooks_are_sent_as_excel_files()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("Sales 2024.xlsx");
+        await File.WriteAllBytesAsync(path, new byte[] { 0x50, 0x4B, 0x03, 0x04 });
+        var (api, handler) = Create();
+
+        await api.UploadDatasetAsync(path);
+
+        var body = handler.Requests.Single().Body!;
+        Assert.Contains("Sales 2024.xlsx", body);
+        Assert.Contains("Content-Type: " + ForecastApiClient.XlsxMediaType, body);
     }
 
     [Fact]

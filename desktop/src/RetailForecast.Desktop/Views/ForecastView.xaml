@@ -11,7 +11,7 @@
             <Border x:Name="Row" Padding="16,0" Height="42" BorderBrush="{DynamicResource Brush.Divider}" BorderThickness="0,0,0,1"
                     Background="Transparent">
                 <Border.ToolTip>
-                    <TextBlock Text="{Binding Range, StringFormat='80% prediction interval: {0} units'}" />
+                    <TextBlock Text="{Binding RangeText}" />
                 </Border.ToolTip>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -193,8 +193,8 @@
                         </StackPanel>
                     </Grid>
                 </Border>
-                <TextBlock Text="Hover a month to see the 80% prediction interval. Use Export for the full table with lower and upper bounds."
-                           Style="{StaticResource Text.Subtle}" FontSize="12" Margin="4,10,0,0" />
+                <TextBlock Text="{Binding IntervalHint}" Style="{StaticResource Text.Subtle}" FontSize="12" Margin="4,10,0,0"
+                           AutomationProperties.AutomationId="ForecastIntervalHint" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

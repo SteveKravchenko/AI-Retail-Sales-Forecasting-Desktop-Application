@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter
+from datetime import date
 from pathlib import PurePath
 
 import numpy as np
 import pandas as pd
+from dateutil.relativedelta import relativedelta
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
@@ -137,6 +139,7 @@ def ingest_csv(
     summary["date_format"] = parsed.date_format
     summary["delimiter"] = parsed.delimiter
     summary["encoding"] = parsed.encoding
+    summary["sheet"] = parsed.sheet
     monthly = aggregate_monthly(frame)
     warnings = list(parsed.warnings)
     sale_dates = frame["date"].unique()
@@ -252,12 +255,29 @@ def categories(session: Session, dataset_id: int) -> list[str]:
     return list(rows)
 
 
+def sale_dates(session: Session, dataset_id: int) -> list[date]:
+    return list(session.scalars(select(SalesRecord.sale_date).where(SalesRecord.dataset_id == dataset_id).distinct()))
+
+
+def next_forecast_month(session: Session, dataset: Dataset) -> date:
+    """The first month that still needs a forecast.
+
+    That is the month after the last sale, unless the sales stop partway through the last month. Training leaves such a
+    month out, so it still needs a forecast of its own.
+    """
+    unfinished = find_unfinished_month(sale_dates(session, dataset.id))
+    if unfinished is not None:
+        return unfinished.month.date()
+    return dataset.date_max.replace(day=1) + relativedelta(months=1)
+
+
 def dataset_detail(session: Session, dataset_id: int) -> DatasetDetail:
     dataset = get_dataset(session, dataset_id)
     count = month_counts(session, [dataset.id]).get(dataset.id, 0)
     detail = DatasetDetail.model_validate(dataset)
     detail.month_count = count
     detail.categories = categories(session, dataset_id)
+    detail.next_forecast_month = next_forecast_month(session, dataset)
     return detail
 
 

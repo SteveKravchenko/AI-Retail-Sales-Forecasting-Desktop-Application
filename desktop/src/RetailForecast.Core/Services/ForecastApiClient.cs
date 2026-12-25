@@ -61,6 +61,8 @@ public interface IForecastApiClient
 
 public sealed class ForecastApiClient : IForecastApiClient
 {
+    public const string XlsxMediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -105,7 +107,8 @@ public sealed class ForecastApiClient : IForecastApiClient
         await using var stream = File.OpenRead(filePath);
         using var content = new MultipartFormDataContent();
         var file = new StreamContent(stream);
-        file.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
+        file.Headers.ContentType = new MediaTypeHeaderValue(
+            filePath.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ? XlsxMediaType : "text/csv");
         content.Add(file, "file", Path.GetFileName(filePath));
         if (!string.IsNullOrWhiteSpace(name))
         {

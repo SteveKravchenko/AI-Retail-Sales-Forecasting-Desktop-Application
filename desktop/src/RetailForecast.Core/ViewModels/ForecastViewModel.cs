@@ -9,7 +9,8 @@ using RetailForecast.Core.Utilities;
 
 namespace RetailForecast.Core.ViewModels;
 
-public sealed record ForecastRow(string Month, string Predicted, string Range, string? Actual);
+/// <summary>A month of the forecast table. <c>RangeText</c> is its tooltip: "95% prediction interval: 18,916 – 19,513 units".</summary>
+public sealed record ForecastRow(string Month, string Predicted, string Range, string? Actual, string RangeText);
 
 /// <summary>Forecast Results page (chart + monthly table + export).</summary>
 public sealed partial class ForecastViewModel : PageViewModel
@@ -68,7 +69,7 @@ public sealed partial class ForecastViewModel : PageViewModel
     private Option<string>? _selectedScope;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasForecast), nameof(SummaryText), nameof(ModelText))]
+    [NotifyPropertyChangedFor(nameof(HasForecast), nameof(SummaryText), nameof(ModelText), nameof(IntervalHint))]
     [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
     private ForecastDetail? _forecast;
 
@@ -83,6 +84,11 @@ public sealed partial class ForecastViewModel : PageViewModel
 
     public string ModelText => Forecast is { } f
         ? $"{Format.EngineLabel(f.Engine)}{(f.UsedLlmFeatures ? " + store-note events" : string.Empty)} · hold-out accuracy {Format.Percent(f.Accuracy)}"
+        : string.Empty;
+
+    /// <summary>The note under the table, naming the interval the forecast's model was trained with.</summary>
+    public string IntervalHint => Forecast is { } f
+        ? $"Hover a month to see the {Format.IntervalLabel(f.IntervalWidth)}. Use Export for the full table with lower and upper bounds."
         : string.Empty;
 
     /// <summary>Start month as a DateTime for the month picker control.</summary>
@@ -118,14 +124,17 @@ public sealed partial class ForecastViewModel : PageViewModel
         RightRows.Clear();
         var points = forecast.Points.OrderBy(p => p.Month).ToList();
         var half = (points.Count + 1) / 2;
+        var interval = Format.IntervalLabel(forecast.IntervalWidth);
         for (var i = 0; i < points.Count; i++)
         {
             var p = points[i];
+            var range = $"{Format.Units(p.Lower)} – {Format.Units(p.Upper)}";
             var row = new ForecastRow(
                 Format.MonthLabel(p.Month),
                 Format.Units(p.Predicted),
-                $"{Format.Units(p.Lower)} – {Format.Units(p.Upper)}",
-                p.Actual is null ? null : Format.Units(p.Actual.Value));
+                range,
+                p.Actual is null ? null : Format.Units(p.Actual.Value),
+                $"{interval}: {range} units");
             (i < half ? LeftRows : RightRows).Add(row);
         }
 

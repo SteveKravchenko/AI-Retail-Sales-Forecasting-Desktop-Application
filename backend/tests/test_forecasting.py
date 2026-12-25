@@ -102,6 +102,27 @@ def test_finished_last_month_is_kept(sale_dates):
     assert find_unfinished_month(sale_dates) is None
 
 
+def test_one_row_per_month_on_varying_days_keeps_the_last_month():
+    # Each row holds a month's total, dated on whichever day the month was booked.
+    earlier = [pd.Timestamp(2022 + m // 12, m % 12 + 1, 15) for m in range(29)]
+    recent = ["2024-06-27", "2024-07-20", "2024-08-10", "2024-09-03", "2024-10-19", "2024-11-18", "2024-12-01"]
+    assert find_unfinished_month([*earlier, *map(pd.Timestamp, recent)]) is None
+
+
+def one_random_date_per_month(seed: int, months: int = 36) -> list[pd.Timestamp]:
+    rng = np.random.default_rng(seed)
+    starts = pd.date_range("2022-01-01", periods=months, freq="MS")
+    return [start + pd.Timedelta(days=int(rng.integers(0, start.days_in_month))) for start in starts]
+
+
+def test_one_random_date_per_month_is_never_unfinished_at_any_cut_off():
+    for seed in range(60):
+        dates = one_random_date_per_month(seed)
+        for count in range(2, len(dates) + 1):
+            assert find_unfinished_month(dates[:count]) is None, (seed, dates[count - 1])
+            assert find_unfinished_first_month(dates[-count:]) is None, (seed, dates[-count])
+
+
 @pytest.mark.parametrize("weekday", ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"])
 def test_weekly_data_is_unfinished_only_while_another_week_fits(weekday):
     weeks = days("2023-01-01", "2025-12-31", f"W-{weekday}")

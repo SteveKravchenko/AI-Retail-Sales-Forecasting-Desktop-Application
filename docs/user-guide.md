@@ -36,7 +36,8 @@ Loading GPT-2, or checking the GPT server you chose, takes a few seconds the fir
 
 The dashboard is the quickest way from a file to a forecast:
 
-1. **Upload Sales Data:** drag a `.csv` file onto the dashed area or click **Upload CSV File**. The uploaded file
+1. **Upload Sales Data:** drag a `.csv` file or an Excel workbook (`.xlsx`) onto the dashed area or click
+   **Upload CSV File**. The uploaded file
    appears below with its size, rows, period and number of categories. The trash icon deletes it.
 2. **Forecast Options:** choose the **Start Year**, **Start Month** and **Forecast Duration**: 3 months (quarter),
    6 months (half-year) or 12 months (year). The start defaults to the month after your latest sales data.
@@ -62,7 +63,12 @@ each column, so a column named "Day" full of numbers is not mistaken for dates.
 
 The parser accepts:
 
-- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings;
+- Excel workbooks (`.xlsx`): the first sheet is read like a CSV file, so put the sales there (move the sheet to the
+  front if needed); the warnings name it when the workbook has other sheets. Dates and numbers that Excel shows as
+  such are read exactly, whatever the PC's language; values typed as text follow the rules below. Save Excel 97-2003
+  files (`.xls`) and password-protected workbooks as an Excel Workbook or as CSV first;
+- UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
+  **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
@@ -80,19 +86,22 @@ Rows that cannot be read, such as a missing or invalid date or a non-numeric qua
 upload's warnings. So are quantities that cannot be real: `inf`, `Infinity`, and numbers too large to fit, such as
 `1e400` or anything above a billion billion (1e18). A revenue value like that is left empty, and the row is kept. A
 comma inside text that is not in quotes is handled when its place is clear, for example in a note at the end of the
-row. Otherwise the row is skipped and the warning names its line. A few rows dated a year or more away
+row. Otherwise the row is skipped and the warning names its line (its row, in a workbook). A few rows dated a year or more away
 from the rest of the file, such as `1924` typed for `2024`, are skipped too, and the warning names their dates and lines;
 a longer stretch of real history on the far side of a gap is kept. At least **6 months** of history are needed to train
 a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
-sales are still stored and shown. If the month is in fact complete, add a row with 0 units dated on its last day and
-upload the file again. A file with one row per month is always taken as complete, so leave the current month out of it
+sales are still stored, and the dataset's date range includes them. Forecasts leave the month out of their history and
+actual sales, in the chart and in every export, and **Start Month** defaults to it, because it still needs a forecast.
+If the month is in fact complete, add a row with 0 units dated on its last day and upload the file again. A file with
+one row per month is always taken as complete, whatever day each row is dated, so leave the current month out of it
 until the month is over.
 
 **A first month that starts partway through**, as in an export of "the last two years" made on the 17th, would look like
-a slump in sales too, so it is also left out of training and named in the upload's warnings. If nothing was sold before
+a slump in sales too, so it is also left out of training, left out of forecast history and named in the upload's
+warnings. If nothing was sold before
 the first date in the file, add a row with 0 units dated on the 1st of that month and upload the file again.
 
 **Store notes** help the forecast. Short free-text remarks such as "Spring clearance -30%", "Out of stock, DC
@@ -156,12 +165,14 @@ Forecasts always use the newest model for the chosen dataset and products.
 ![Forecast Results](images/forecast-results-dark.png)
 
 1. Pick the **Start Month** (click it to open a month grid with year arrows), the **Duration** (3, 6 or 12 months)
-   and the **Products** (all, or one category).
+   and the **Products** (all, or one category). The Start Month begins at the first month that still needs a
+   forecast: the month after the last sale, or an unfinished last month.
 2. Click **Generate**.
 
 The **Sales Forecast** chart shows recent history as a solid blue line and the forecast as a dashed green line,
 with the prediction interval shaded. The number of history months shown can be changed in Settings. The table
-below lists the predicted units for each month. Hover over a row to see its prediction interval.
+below lists the predicted units for each month. Hover over a row to see its prediction interval. The page, the chart
+image and the Excel and PDF exports name the interval the model was trained with, such as "95% prediction interval".
 
 **Export** saves the forecast as:
 

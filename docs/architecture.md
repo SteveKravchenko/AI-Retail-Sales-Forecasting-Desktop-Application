@@ -68,6 +68,7 @@ backend/app/
   api/routes.py         REST endpoints (see api.md)
   services/
     csv_ingest.py       encoding, delimiter, header mapping, date/number parsing, validation
+    workbook.py         first sheet of an Excel workbook (.xlsx) as text cells for csv_ingest
     llm_preprocessor.py GPT-2 encoder, column mapping, category merging, note classification
     gpt_preprocessor.py the same steps answered by a GPT chat model, with GPT-2 as the fallback
     gpt_client.py       OpenAI-compatible chat client: JSON answers, retries, model list
@@ -83,7 +84,7 @@ backend/app/
 
 ```mermaid
 flowchart TD
-    A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, cp1252, Latin-1)"]
+    A["CSV bytes"] --> B["Detect encoding<br/>(UTF-8/BOM, UTF-16/BOM, cp1252, Latin-1)"]
     B --> C["Sniff delimiter<br/>, ; tab |"]
     C --> D["Map headers to fields<br/>synonyms → fuzzy match → GPT match,<br/>checked against column contents"]
     D --> E["Parse dates and numbers<br/>(ISO/US/EU, currencies, separators)"]

@@ -75,13 +75,19 @@ the reason. `/health` never waits for the GPT server or for GPT-2 to load.
 
 | Field | Required | Description |
 |---|---|---|
-| `file` | yes | `.csv`, `.tsv` or `.txt`, up to `RSF_MAX_UPLOAD_MB` (50 MB) |
+| `file` | yes | `.csv`, `.tsv`, `.txt` or an Excel workbook (`.xlsx`), up to `RSF_MAX_UPLOAD_MB` (50 MB) |
 | `name` | no | Display name (default: file name without extension) |
 | `column_mapping` | no | JSON object overriding detection, e.g. `{"date": "Day", "units": "Qty"}` |
 
 ```bash
 curl -F "file=@sample-data/historical_sales_data.csv" http://127.0.0.1:8000/api/v1/datasets
 ```
+
+Of a workbook, the first visible sheet is read, and the warnings name it when there are others. Cells that Excel holds
+as dates or numbers are read as they are; values typed as text are read like a CSV file's. Then
+`preprocessing.sheet` names the sheet, and `preprocessing.delimiter` and `preprocessing.encoding` are `null`.
+Password-protected workbooks, Excel 97-2003 files (`.xls`) and damaged workbooks are refused with `422` and a message
+that says how to save the file instead.
 
 Returns `201` with the dataset details:
 
@@ -103,9 +109,14 @@ Returns `201` with the dataset details:
   "column_mapping": { "date": "Order Date", "units": "Units Sold", "revenue": "Revenue ($)", "...": "..." },
   "preprocessing": { "engine": "gpt2", "...": "column detection, category merges, note labels" },
   "warnings": ["3 row(s) skipped because the date could not be parsed.", "..."],
-  "categories": ["Apparel", "Electronics", "..."]
+  "categories": ["Apparel", "Electronics", "..."],
+  "next_forecast_month": "2025-01-01"
 }
 ```
+
+`next_forecast_month` is the first month that still needs a forecast: the month after `date_max`, or the month of
+`date_max` itself when its sales stop partway through and training leaves it out (see
+[POST /models/train](#post-modelstrain)).
 
 `preprocessing.engine` names what preprocessed the file: `"gpt"` (then `preprocessing.model` names the GPT model,
 for example `"gpt-oss:20b"`), `"gpt2"` or `"lexicon"`. In `preprocessing.column_mapping_methods`, a column matched
@@ -223,6 +234,7 @@ Returns `201`:
   "engine": "prophet",
   "accuracy": 97.36,
   "mape": 2.645,
+  "interval_width": 0.8,
   "points": [
     { "month": "2025-01-01", "predicted": 19224.0, "lower": 18910.0, "upper": 19538.0, "actual": null }
   ],
@@ -231,8 +243,14 @@ Returns `201`:
 }
 ```
 
+`interval_width` is the prediction interval that `lower` and `upper` cover, from the model's training: `0.95` means
+sales are expected to fall between them in 95% of months. It is the `interval_width` setting at the time the model
+was trained, and `0.8` for a model that did not record one.
+
 `actual` is filled in when the dataset contains sales for that month. This lets you compare a back-dated forecast
-with what really happened.
+with what really happened. `history` and `actual` cover only the months the model was trained on: a first or last
+month that was left out of training has neither, because its units are only part of the month's sales. The same holds
+for the CSV export below and for forecasts saved by earlier versions.
 
 ## GET /forecasts/{id}/export.csv
 
