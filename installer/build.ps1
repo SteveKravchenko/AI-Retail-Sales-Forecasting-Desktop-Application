@@ -71,12 +71,17 @@ Invoke-Step 'Create the Python build environment' {
 }
 $venvPython = Join-Path $venv 'Scripts\python.exe'
 
-Invoke-Step 'Install the forecasting service (CPU-only PyTorch)' {
+# backend\locks\windows.txt holds the exact versions to bundle, so a new release of a package never reaches the
+# installer unannounced. docs\development.md explains how to update it.
+Invoke-Step 'Install the forecasting service (locked versions, CPU-only PyTorch)' {
+    $backend = Join-Path $root 'backend'
+    $lock = Join-Path $backend 'locks\windows.txt'
     & $venvPython -m pip install --upgrade pip
     Assert-ExitCode 'pip upgrade'
-    & $venvPython -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    & $venvPython -m pip install torch --no-deps --index-url https://download.pytorch.org/whl/cpu -c $lock
     Assert-ExitCode 'pip install torch'
-    & $venvPython -m pip install -r (Join-Path $root 'backend\requirements.txt') -r (Join-Path $root 'backend\requirements-llm.txt') 'pyinstaller>=6.10'
+    & $venvPython -m pip install -r (Join-Path $backend 'requirements.txt') -r (Join-Path $backend 'requirements-llm.txt') `
+        -r (Join-Path $backend 'requirements-build.txt') -c $lock
     Assert-ExitCode 'pip install requirements'
 }
 
