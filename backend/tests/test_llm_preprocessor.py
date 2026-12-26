@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import contextlib
 import sys
+import types
+import zlib
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from app.services.llm_preprocessor import (
+    Gpt2Encoder,
     LlmPreprocessor,
     build_preprocessor,
     category_key,
@@ -164,6 +169,165 @@ def test_gpt2_that_cannot_be_imported_is_reported_as_unavailable_not_switched_of
     assert status["error"].startswith("GPT-2 packages could not be imported (")
     assert "torch" in status["error"]
     assert pre.classify_notes(["BOGO weekend"])["BOGO weekend"].label == "promotion"
+
+
+def test_empty_inputs_give_empty_results(hashing_preprocessor):
+    assert hashing_preprocessor.embed([]).shape == (0, 256)
+    assert hashing_preprocessor.best_match("order date", {}) == (None, 0.0)
+    assert hashing_preprocessor.classify_notes(["", "  "]) == {}
+    assert hashing_preprocessor.normalize_categories(["", " "]).mapping == {}
+
+
+# ------------------------------------------------- the GPT-2 encoder, without PyTorch or weights
+
+
+class _Tensor:
+    """The few torch tensor operations Gpt2Encoder uses, on a numpy array."""
+
+    def __init__(self, values) -> None:
+        self.values = np.asarray(values, dtype=np.float64)
+
+    def unsqueeze(self, dim):
+        return _Tensor(np.expand_dims(self.values, dim))
+
+    def float(self):
+        return self
+
+    def __mul__(self, other):
+        return _Tensor(self.values * other.values)
+
+    def __truediv__(self, other):
+        return _Tensor(self.values / other.values)
+
+    def sum(self, dim):
+        return _Tensor(self.values.sum(dim))
+
+    def mean(self, dim):
+        return _Tensor(self.values.mean(dim))
+
+    def clamp(self, min):
+        return _Tensor(np.maximum(self.values, min))
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.values
+
+
+class _Tokenizer:
+    """One token per word; padding repeats the pad token, which GPT-2 does not have until the encoder sets one."""
+
+    eos_token = "<eos>"
+
+    def __init__(self) -> None:
+        self.pad_token = None
+
+    @staticmethod
+    def token_id(word: str) -> int:
+        return 0 if word == "<eos>" else zlib.crc32(word.encode()) % 1000 + 1
+
+    def __call__(self, texts, padding, truncation, max_length, return_tensors):
+        assert (padding, truncation, return_tensors) == (True, True, "pt")
+        rows = [[self.token_id(word) for word in text.split()][:max_length] for text in texts]
+        width = max(len(row) for row in rows)
+        pad = self.token_id(self.pad_token)
+        ids = [row + [pad] * (width - len(row)) for row in rows]
+        mask = [[1] * len(row) + [0] * (width - len(row)) for row in rows]
+        return {"input_ids": _Tensor(ids), "attention_mask": _Tensor(mask)}
+
+
+class _Model:
+    """Two layers. A token's hidden state depends only on the token and the layer, and is never zero."""
+
+    config = types.SimpleNamespace(n_layer=2)
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def eval(self):
+        return self
+
+    def __call__(self, input_ids, attention_mask, output_hidden_states):
+        assert output_hidden_states
+        self.calls += 1
+        ids = input_ids.values[..., None]
+        states = [_Tensor(np.concatenate([ids * (layer + 1), np.cos(ids + layer)], axis=-1)) for layer in range(3)]
+        return types.SimpleNamespace(hidden_states=tuple(states))
+
+
+@pytest.fixture
+def fake_gpt2(monkeypatch):
+    """torch and transformers stand-ins that load the model above, recording each load."""
+    model = _Model()
+    loads: list[tuple[str, str, bool]] = []
+
+    def loader(kind, made):
+        def from_pretrained(name, local_files_only):
+            loads.append((kind, name, local_files_only))
+            return made()
+
+        return types.SimpleNamespace(from_pretrained=from_pretrained)
+
+    torch = types.ModuleType("torch")
+    torch.no_grad = contextlib.nullcontext
+    torch.stack = lambda tensors: _Tensor(np.stack([t.values for t in tensors]))
+    transformers = types.ModuleType("transformers")
+    transformers.AutoTokenizer = loader("tokenizer", _Tokenizer)
+    transformers.AutoModel = loader("model", lambda: model)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    return types.SimpleNamespace(model=model, loads=loads, transformers=transformers)
+
+
+def test_gpt2_encoder_averages_only_the_real_tokens(fake_gpt2):
+    encoder = Gpt2Encoder("gpt2", local_files_only=True)
+    assert not encoder.loaded
+
+    together = encoder.encode(["Summer sale this week", "sale"])  # "sale" is padded to four tokens
+    alone = Gpt2Encoder("gpt2").encode(["sale"])
+
+    assert encoder.loaded
+    assert fake_gpt2.loads[:2] == [("tokenizer", "gpt2", True), ("model", "gpt2", True)]
+    assert encoder.layers == (2, 2, 2)  # layers 6 to 8 were asked for; the model has two
+    assert together.dtype == np.float32 and together.shape == (2, 2)
+    np.testing.assert_allclose(together[1], alone[0], rtol=1e-6)
+
+
+def test_gpt2_encoder_runs_the_model_once_for_each_new_text(fake_gpt2):
+    encoder = Gpt2Encoder("gpt2", batch_size=2)
+
+    vectors = encoder.encode(["promo", "closed", "promo", "flyer", "  ", "event"])
+    assert fake_gpt2.model.calls == 3  # five distinct texts, two at a time
+    again = encoder.encode(["closed", "promo", ""])
+
+    assert fake_gpt2.model.calls == 3
+    assert len(fake_gpt2.loads) == 2  # loaded once
+    np.testing.assert_array_equal(vectors[0], vectors[2])
+    np.testing.assert_array_equal(again, vectors[[1, 0, 4]])  # a blank note is read as "empty"
+    np.testing.assert_array_equal(vectors[4], encoder.encode(["empty"])[0])
+
+
+def test_gpt2_whose_weights_cannot_be_loaded_falls_back_to_the_rules(fake_gpt2, monkeypatch):
+    # As on a PC without internet where the GPT-2 weights were never downloaded.
+    attempts = []
+
+    def offline(name, local_files_only):
+        attempts.append(name)
+        raise OSError("We couldn't connect to 'https://huggingface.co' to load the files of gpt2.")
+
+    monkeypatch.setattr(fake_gpt2.transformers.AutoTokenizer, "from_pretrained", offline)
+    pre = LlmPreprocessor(Gpt2Encoder("gpt2", local_files_only=True), enabled=True)
+
+    assert pre.warmup() is False
+    assert pre.engine_name == "lexicon"
+    status = pre.status()
+    assert (status["engine"], status["model"], status["loaded"]) == ("lexicon", "gpt2", False)
+    assert status["error"] == "OSError: We couldn't connect to 'https://huggingface.co' to load the files of gpt2."
+    note = pre.classify_notes(["BOGO weekend"])["BOGO weekend"]
+    assert (note.label, note.source) == ("promotion", "lexicon")
+    assert pre.best_match("order date", {"date": "order date of sale"}) == (None, 0.0)
+    assert attempts == ["gpt2"]  # not tried again for every upload
 
 
 # ------------------------------------------------------------------ real GPT-2
