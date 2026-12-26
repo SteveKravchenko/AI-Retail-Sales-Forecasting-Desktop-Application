@@ -290,7 +290,7 @@
     },
     {
       "id": "T015",
-      "status": "todo",
+      "status": "done",
       "title": "perf(ingest): use less memory for large sales files",
       "area": "performance",
       "priority": 3,
@@ -305,7 +305,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/app/services/dataset_service.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-25"
     },
     {
       "id": "T016",

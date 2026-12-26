@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import tracemalloc
+
 import pandas as pd
 import pytest
 
 from app.services.csv_ingest import (
     CsvValidationError,
+    _first_lines,
     _parse_number,
     detect_column_mapping,
     parse_dates,
@@ -439,3 +442,45 @@ def test_unclosed_quote_names_the_line():
 def test_sniff_delimiter_tab_and_pipe():
     assert sniff_delimiter("a\tb\n1\t2\n") == "\t"
     assert sniff_delimiter("a|b\n1|2\n") == "|"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a\nb\n",
+        "y\n" * 19 + "x" * (65_536 - 39) + "\r\n" + "z\n" * 5,  # the twentieth line break straddles the first piece
+        "x" * 65_535 + "\r\n" + "y\r" * 30,
+        "x" * 70_000 + "\n" + "y\n" * 5,  # fewer lines than asked for, longer than one piece
+        ("z" * 5_000 + "\u2028") * 30,
+    ],
+)
+def test_first_lines_are_those_of_the_whole_text(text):
+    assert _first_lines(text, 20) == text.splitlines()[:20]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_rows_are_read_the_same_with_any_line_break(newline):
+    text = newline.join(["Date,Units,Notes", '2024-01-01,5,"two', 'lines"', "2024-01-02,6,ok", ""])
+    table = read_csv_bytes(text.encode())
+    assert table.frame["Notes"].tolist() == ["two\nlines", "ok"]
+    assert table.lines == [3, 4]
+
+
+def test_a_repaired_row_keeps_its_place_and_line_number():
+    table = read_csv_bytes(b"Date,Units,Notes\n2024-01-01,5,ok\n2024-01-02,6,big sale, 20% off\n2024-01-03,7,ok\n")
+    assert table.frame["Notes"].tolist() == ["ok", "big sale, 20% off", "ok"]
+    assert table.frame.index.tolist() == [0, 1, 2]
+    assert table.lines == [2, 3, 4]
+
+
+def test_a_large_file_is_read_without_a_copy_of_every_value(sample_csv):
+    # The same dates, products and categories fill page after page of a sales file. Each is kept once, and the file is
+    # decoded a piece at a time, so reading takes about 3.5 times the file's size. With a copy in every row, it took 13.
+    tracemalloc.start()
+    try:
+        table = read_csv_bytes(sample_csv)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(table.frame) > 25_000
+    assert peak < 6 * len(sample_csv)

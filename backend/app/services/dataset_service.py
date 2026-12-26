@@ -179,9 +179,10 @@ def ingest_csv(
             "event_confidence": frame["event_confidence"].astype(float),
         }
     )
-    rows = [{k: _none_if_nan(v) for k, v in row.items()} for row in records.to_dict("records")]
-    for start in range(0, len(rows), INSERT_CHUNK):
-        session.execute(insert(SalesRecord), rows[start : start + INSERT_CHUNK])
+    # One chunk of rows at a time: a dictionary per row of a large file would take more memory than the whole upload.
+    for start in range(0, len(records), INSERT_CHUNK):
+        chunk = records.iloc[start : start + INSERT_CHUNK].to_dict("records")
+        session.execute(insert(SalesRecord), [{k: _none_if_nan(v) for k, v in row.items()} for row in chunk])
 
     monthly_rows = [
         {
