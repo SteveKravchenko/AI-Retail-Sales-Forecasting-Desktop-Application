@@ -329,7 +329,7 @@
     },
     {
       "id": "T017",
-      "status": "todo",
+      "status": "done",
       "title": "test(backend): cover database outages and GPT-2 fallbacks",
       "area": "tests",
       "priority": 3,
@@ -343,7 +343,8 @@
         "backend/tests/test_database.py",
         "backend/tests/test_llm_preprocessor.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-25"
     },
     {
       "id": "T018",
@@ -609,6 +610,27 @@
         "desktop/src/RetailForecast.Desktop/Views/UploadView.xaml",
         "docs/user-guide.md",
         "README.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T030",
+      "status": "todo",
+      "title": "fix(api): say the database is unreachable when it goes away between requests",
+      "area": "reliability",
+      "priority": 2,
+      "risk": "medium",
+      "why": "When MySQL stops or the connection drops after the service has connected, every upload, training run and forecast fails with 500 'Internal server error: OperationalError', which the desktop shows as is, until the next health check (every 15 s) notices and requests start getting the clear 503 'The MySQL database is not reachable: ...'. Confirmed on 2026-12-25 by making the engine's connections fail after a first request in a TestClient: GET /api/v1/datasets answered 500, then /health reported the database disconnected, and only then did /datasets answer 503.",
+      "accept": [
+        "A request made while the database cannot be reached answers 503 with the database's own error, also before any health check",
+        "The service marks the database as not ready, so /health and later requests agree, and it recovers by itself when the database is back",
+        "Errors that are not about the connection (a constraint or a bad query) still answer as they do today",
+        "An API test covers the outage between two requests and the recovery"
+      ],
+      "files": [
+        "backend/app/database.py",
+        "backend/tests/test_api.py",
+        "backend/tests/test_database.py"
       ],
       "dependsOn": []
     }
