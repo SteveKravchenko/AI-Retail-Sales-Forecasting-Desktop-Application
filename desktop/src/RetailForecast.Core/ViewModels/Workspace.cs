@@ -24,6 +24,9 @@ public sealed partial class Workspace : ObservableObject
 
     public AppSettings Settings { get; }
 
+    /// <summary>Why the settings were reset to the defaults when the app started, or <c>null</c>.</summary>
+    public string? SettingsLoadProblem => _store.LoadProblem;
+
     public IForecastApiClient Api => _api;
 
     public ForecastOptions Options { get; } = new();

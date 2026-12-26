@@ -105,7 +105,9 @@ listens on. To run it on a server that other computers reach as, say, `http://fo
 `RSF_HOST=0.0.0.0` and `RSF_ALLOWED_HOSTS=forecast-server` (add the server's IP address too if it is used). Other names
 get `403` with a message that names the setting.
 
-The desktop app keeps its own settings in `%APPDATA%\RetailSalesForecasting\settings.json`.
+The desktop app keeps its own settings in `%APPDATA%\RetailSalesForecasting\settings.json`. If that file cannot
+be read, the app starts with the default settings, keeps the file next to it as
+`settings.unreadable-<date>-<time>.json` and says so when it opens.
 
 ## Files and logs
 

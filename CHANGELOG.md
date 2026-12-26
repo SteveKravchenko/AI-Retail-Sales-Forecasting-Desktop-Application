@@ -35,6 +35,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A settings file that cannot be read is no longer lost. The app started with the default settings and overwrote the
+  file at the next save, so the database connection and the saved password were gone without a word. Now the file is
+  kept next to it as `settings.unreadable-<date>-<time>.json`, and when the app opens a message says that the
+  settings were reset and where the old file is.
 - The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
   GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
   sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with
