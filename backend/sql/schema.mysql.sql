@@ -2,8 +2,10 @@
 -- AI Retail Sales Forecasting - MySQL 8 schema
 --
 -- The API creates these tables automatically on first start
--- (SQLAlchemy metadata in backend/app/models.py). This script is the
--- equivalent DDL for DBAs who prefer to provision the schema manually:
+-- (SQLAlchemy metadata in backend/app/models.py) and upgrades them when
+-- a newer version needs it (backend/app/migrations.py). This script is
+-- the equivalent DDL of the latest version, for DBAs who prefer to
+-- provision the schema manually:
 --
 --   mysql -u root -p < backend/sql/schema.mysql.sql
 -- =====================================================================
@@ -129,4 +131,13 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value       TEXT         NOT NULL,
   updated_at  DATETIME     NOT NULL,
   PRIMARY KEY (`key`)
+) ENGINE=InnoDB;
+
+-- Schema versions the database has been upgraded to (backend/app/migrations.py). Leave it empty: on its first
+-- start the service recognises these tables and records their version itself.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version     INT          NOT NULL,
+  name        VARCHAR(200) NOT NULL,
+  applied_at  DATETIME     NOT NULL,
+  PRIMARY KEY (version)
 ) ENGINE=InnoDB;

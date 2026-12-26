@@ -10,32 +10,21 @@ import sys
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
 
 from app.config import Settings
 from app.main import create_app
-from app.models import Base
 from app.services.llm_preprocessor import LlmPreprocessor
 
-from .conftest import MYSQL_URL, HashingEncoder, monthly_csv
+from .conftest import MYSQL_URL, HashingEncoder, monthly_csv, reset_mysql
 
 BACKENDS = ["sqlite"] + (["mysql"] if MYSQL_URL else [])
 LOCAL = "http://127.0.0.1:8000"  # the address the desktop app uses
 
 
-def _reset_mysql(url: str) -> None:
-    engine = create_engine(url)
-    with engine.begin() as conn:
-        conn.execute(text("SET FOREIGN_KEY_CHECKS=0"))
-        Base.metadata.drop_all(conn)
-        conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
-    engine.dispose()
-
-
 @pytest.fixture(params=BACKENDS)
 def client(request, tmp_path):
     if request.param == "mysql":
-        _reset_mysql(MYSQL_URL)
+        reset_mysql(MYSQL_URL)
         url = MYSQL_URL
     else:
         url = f"sqlite:///{tmp_path / 'test.db'}"

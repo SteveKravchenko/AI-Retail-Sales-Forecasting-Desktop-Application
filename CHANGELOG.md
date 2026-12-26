@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Safe database upgrades. The service records the schema version of its database and, when a newer version of the
+  app needs different tables, upgrades the existing database at startup instead of failing on it. Databases made by
+  1.0.0 and 1.1.0, by the service or by `schema.mysql.sql`, are recognised and keep every upload, model and forecast.
+  If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
+  failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
+  version. On a shared MySQL server only one PC upgrades at a time.
 - Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
   dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
   `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook
