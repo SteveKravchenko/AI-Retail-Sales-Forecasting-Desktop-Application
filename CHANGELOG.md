@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
   because they did not help on the earlier periods; five of the six categories still use them. The Train Model page
   says which months chose the model, and with less than about a year and a half of history, when the last months
   have to be used for both, the Accuracy tile says so. Training takes up to twice as long.
+- Large CSV files take less than half the memory to upload. A 40 MB file with 695,000 rows took the service to 1.1 GB,
+  enough to fail or stall an 8 GB office PC that also runs MySQL and GPT-2; it now peaks at about 510 MB, and the
+  upload is about a fifth quicker. Values that recur, such as dates, products and categories, are kept once instead of
+  in every row, the file is decoded a piece at a time, and rows are prepared for the database a chunk at a time. The
+  data read is unchanged.
 
 ### Fixed
 
