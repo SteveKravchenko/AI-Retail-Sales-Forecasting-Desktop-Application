@@ -928,6 +928,32 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public async Task Initialize_says_when_the_settings_were_reset()
+    {
+        const string problem = "Your settings could not be read, so Retail Sales Forecasting started with the default settings.";
+        using var host = new TestHost();
+        host.Store.LoadProblem = problem;
+        using var vm = Create(host);
+
+        await vm.InitializeAsync();
+
+        Assert.Equal(problem, Assert.Single(host.Dialogs.Errors));
+        Assert.Equal(1, host.Backend.StartCalls);
+        Assert.Equal(ConnectionState.Connected, vm.Connection);
+    }
+
+    [Fact]
+    public async Task Initialize_shows_no_message_when_the_settings_were_read()
+    {
+        using var host = new TestHost();
+        using var vm = Create(host);
+
+        await vm.InitializeAsync();
+
+        Assert.Empty(host.Dialogs.Errors);
+    }
+
+    [Fact]
     public async Task Missing_backend_leaves_the_app_usable_offline()
     {
         using var host = new TestHost();

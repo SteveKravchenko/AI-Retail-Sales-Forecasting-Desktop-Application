@@ -110,6 +110,58 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void Settings_that_are_read_report_no_problem()
+    {
+        using var dir = new TempDir();
+        var store = new JsonSettingsStore(dir.File("settings.json"));
+        store.Load();
+        Assert.Null(store.LoadProblem);
+
+        store.Save(new AppSettings { DatabaseHost = "db.shop.local" });
+        Assert.Equal("db.shop.local", store.Load().DatabaseHost);
+        Assert.Null(store.LoadProblem);
+    }
+
+    [Fact]
+    public void Damaged_file_is_kept_for_recovery_and_not_overwritten()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("settings.json");
+        const string damaged = "{ \"DatabaseHost\": \"db.shop.local\", \"DatabaseUser\": \"buyer\", ";
+        File.WriteAllText(path, damaged);
+        var store = new JsonSettingsStore(path);
+
+        var loaded = store.Load();
+        store.Save(loaded);
+
+        Assert.Equal("127.0.0.1", loaded.DatabaseHost);
+        var kept = Assert.Single(Directory.GetFiles(dir.Path, "settings.unreadable-*.json"));
+        Assert.Equal(damaged, File.ReadAllText(kept));
+        Assert.Contains("db.shop.local", File.ReadAllText(kept), StringComparison.Ordinal);
+        Assert.Contains("127.0.0.1", File.ReadAllText(path), StringComparison.Ordinal);
+        Assert.NotNull(store.LoadProblem);
+        Assert.Contains("started with the default settings", store.LoadProblem, StringComparison.Ordinal);
+        Assert.Contains(kept, store.LoadProblem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_second_damaged_file_does_not_replace_the_first()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("settings.json");
+        var store = new JsonSettingsStore(path);
+
+        File.WriteAllText(path, "first {");
+        store.Load();
+        File.WriteAllText(path, "second {");
+        store.Load();
+
+        var kept = Directory.GetFiles(dir.Path, "settings.unreadable-*.json").Select(f => File.ReadAllText(f)).Order().ToList();
+        Assert.Equal(["first {", "second {"], kept);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public void Database_url_escapes_credentials()
     {
         var settings = new AppSettings { DatabaseUser = "shop user", DatabaseHost = "db.local", DatabasePort = 3307, DatabaseName = "sales" };

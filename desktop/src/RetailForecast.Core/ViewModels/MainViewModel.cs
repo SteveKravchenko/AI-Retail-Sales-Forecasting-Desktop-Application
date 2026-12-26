@@ -152,6 +152,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _initialized = true;
         _theme.Apply(Workspace.Settings.Theme);
         await GoToAsync(PageKey.Dashboard, loadPage: false);
+        if (Workspace.SettingsLoadProblem is { } problem)
+        {
+            // Before the service starts: with the defaults it may not reach the user's database, and this says why.
+            _dialogs.ShowError("Settings were reset", problem);
+        }
 
         BackendStartResult start;
         using (Status.BeginBusy("Starting forecasting service…"))
