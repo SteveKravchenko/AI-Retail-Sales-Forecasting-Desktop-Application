@@ -93,6 +93,11 @@ planned orders or a mistyped year, are skipped and named in the same way, becaus
 yet. At least **6 months** of history are needed to train a model, and 2 years or more give better seasonality. Files
 can be up to 50 MB.
 
+**A month with no rows at all** between the first and the last date counts as a month in which nothing was sold, for
+training and in the charts. A missed export usually causes it, so the upload's warnings name such months. If rows are
+missing, add them and upload the file again; if the store really sold nothing that month, the warning can be ignored.
+Months in which only some categories sold nothing are normal and are not named.
+
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
 sales are still stored, and the dataset's date range includes them. Forecasts leave the month out of their history and
