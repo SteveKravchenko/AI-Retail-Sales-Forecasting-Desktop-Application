@@ -235,6 +235,9 @@ schema automatically. `backend/sql/schema.mysql.sql` is the same schema as hand-
 
 Service errors are returned as `{"detail": "..."}` with a meaningful HTTP status: 404 for something that does not
 exist, 409 for a conflict, 413 for a file that is too large, 422 for an unreadable CSV, invalid options or not enough
-history, and 503 when the database is unavailable. The desktop client shows `detail` in the footer and, for
+history, and 503 when the database is unavailable. That includes a database lost while the service runs: when a
+request fails with a connection error, `Database.session()` connects again to tell a lost database from a bad query,
+answers 503 with the driver's message and marks the database not ready, so `/health` agrees and the next request
+sets it up again (at most every five seconds) once it is back. The desktop client shows `detail` in the footer and, for
 actions the user started, in a message box. Unexpected exceptions in the desktop app are logged to
 `desktop.log` and shown once, without closing the app.

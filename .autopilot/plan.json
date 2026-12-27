@@ -615,7 +615,7 @@
     },
     {
       "id": "T030",
-      "status": "todo",
+      "status": "done",
       "title": "fix(api): say the database is unreachable when it goes away between requests",
       "area": "reliability",
       "priority": 2,
@@ -632,7 +632,8 @@
         "backend/tests/test_api.py",
         "backend/tests/test_database.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
     }
   ]
 }
