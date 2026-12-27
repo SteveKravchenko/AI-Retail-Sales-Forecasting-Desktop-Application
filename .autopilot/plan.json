@@ -634,6 +634,68 @@
       ],
       "dependsOn": [],
       "doneOn": "2026-12-26"
+    },
+    {
+      "id": "T031",
+      "status": "done",
+      "title": "fix(ingest): set aside rows dated after the day of the upload",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "Rows dated in the future are only skipped when they are more than a year ahead, so anything up to a year ahead is taken as sales that already happened. Confirmed on 2026-12-26: a daily file for January 2024 to November 2026 with three extra rows dated February and March 2027 was read with no warning; December 2026 and January 2027 became months with 0 units, February 2027 1,000 units, training ran to February 2027 with a MAPE of 55.8%, and the next forecast month was March 2027. The upload even advised adding a row dated 31 March 2027. Planned orders, a mistyped year or a wrong date format put such rows in real files.",
+      "accept": [
+        "Rows dated after the day of the upload are skipped with a warning that gives their number and the first few dates with their line or row numbers",
+        "Months, training and the next forecast month are worked out without them",
+        "Rows dated on the day of the upload are kept",
+        "A test covers a file with rows a few weeks and more than a year ahead"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
+    },
+    {
+      "id": "T032",
+      "status": "todo",
+      "title": "fix(ingest): warn when a month in the middle of a file has no sales at all",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "A month that has no rows at all between months that do is silently counted as a month with 0 units sold. Confirmed on 2026-12-26: a daily file for 2022 to 2024 with every row of March 2023 missing uploaded with no warning, March 2023 showed 0 units between about 4,800 and 5,700, and the trained model's MAPE was 13.9%. A missed export or a lost file is the usual cause, and the buyer is never told.",
+      "accept": [
+        "Uploading a file in which whole months have no rows between the first and last month warns and names those months",
+        "The warning says they count as months with no sales and how to fix the file if rows are missing",
+        "Months that only some categories have no sales in do not warn",
+        "A test covers one and several empty months"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T033",
+      "status": "todo",
+      "title": "fix(ingest): say which values cannot be read when the date or units column is found by name",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "When a column is named 'Date' or 'Units Sold' but its values cannot be read, the upload says 'Could not find a units sold / quantity column. Columns found: Date, Product, Units Sold. Rename the columns (e.g. 'Date', 'Units Sold') or provide an explicit column mapping.' The column already has that name, and the desktop app has no way to give a column mapping. Confirmed on 2026-12-26 with units written as '3 pcs' and with dates exported by Excel as serial numbers such as 45296.",
+      "accept": [
+        "When a column's name matches the date or units field but too few of its values can be read, the message names the column and shows a few values it could not read",
+        "It no longer tells the buyer to rename a column that already has the right name, or to give a column mapping",
+        "Files with no matching column name keep a message that lists the columns found",
+        "Tests cover units with text after the number and dates written as numbers"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
     }
   ]
 }

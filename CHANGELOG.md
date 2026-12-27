@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Rows dated after the day of the upload are no longer taken as sales. Only rows more than a year ahead were skipped,
+  so a planned order or a mistyped year a few months ahead became part of the history: in a file that ended in
+  November, three rows dated February and March turned December and January into months with no sales, training ran
+  to February with a MAPE of 56%, and **Start Month** moved to March. Such rows are now skipped, and the upload's
+  warnings give their number and the first few dates with their lines. Rows dated on the day of the upload are kept.
 - When MySQL stops or the connection to it drops while the app is open, uploads, training, forecasts and the other
   pages say so straight away: "The MySQL database is not reachable:" followed by MySQL's own message, as they already
   did when the service started without the database. They used to fail with "Internal server error:

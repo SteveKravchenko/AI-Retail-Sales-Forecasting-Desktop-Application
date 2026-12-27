@@ -880,6 +880,14 @@ def detect_column_mapping(
 # ---------------------------------------------------------------------- main entry
 
 
+def _where(table: CsvTable, written: pd.Series, rows: pd.Index, shown: int = 5) -> str:
+    """The dates of *rows* as the file writes them, with their lines (rows, in a workbook): the first few, then a count."""
+    place = "row" if table.sheet else "line"
+    named = [f"{str(written[i]).strip()} ({place} {table.lines[i]})" for i in rows[:shown]]
+    more = f" and {len(rows) - len(named)} more" if len(rows) > len(named) else ""
+    return f"{', '.join(named)}{more}"
+
+
 def parse_sales_csv(
     data: bytes,
     preprocessor: LlmPreprocessor | None = None,
@@ -936,25 +944,28 @@ def parse_sales_csv(
     if clean.empty:
         raise CsvValidationError("No valid rows found: every row is missing a valid date or units value.")
 
-    future_cutoff = pd.Timestamp.today().normalize() + pd.DateOffset(years=1)
-    too_far = clean["date"] > future_cutoff
-    if too_far.any():
-        warnings.append(f"{int(too_far.sum())} row(s) dated more than a year in the future were skipped.")
-        clean = clean.loc[~too_far]
-    if clean.empty:  # pragma: no cover - defensive
-        raise CsvValidationError("No valid rows remain after validation.")
+    written = raw[mapping["date"]]
+    today = pd.Timestamp.today().normalize()
+    future = clean["date"] > today
+    if future.any():
+        warnings.append(
+            f"{int(future.sum())} row(s) skipped because they are dated in the future, after today "
+            f"({today.day} {today:%B %Y}): {_where(table, written, clean.index[future])}. Sales cannot have happened "
+            "yet; if a year was mistyped, correct it and upload the file again."
+        )
+        clean = clean.loc[~future]
+    if clean.empty:
+        raise CsvValidationError(
+            f"No valid rows found: every row is dated in the future, after today ({today.day} {today:%B %Y})."
+        )
 
     stray = far_from_the_rest(clean["date"])
     if stray.any():
         kept = clean.loc[~stray, "date"]
-        written = raw[mapping["date"]].astype(str).str.strip()
-        place = "row" if table.sheet else "line"
-        named = [f"{written[i]} ({place} {table.lines[i]})" for i in clean.index[stray][:5]]
-        more = f" and {int(stray.sum()) - len(named)} more" if stray.sum() > len(named) else ""
         warnings.append(
             f"{int(stray.sum())} row(s) skipped because their dates are far from the rest of the file, which runs from "
-            f"{kept.min():%B %Y} to {kept.max():%B %Y}: {', '.join(named)}{more}. If a year was mistyped, correct it "
-            "and upload the file again."
+            f"{kept.min():%B %Y} to {kept.max():%B %Y}: {_where(table, written, clean.index[stray])}. If a year was "
+            "mistyped, correct it and upload the file again."
         )
         clean = clean.loc[~stray]
 
