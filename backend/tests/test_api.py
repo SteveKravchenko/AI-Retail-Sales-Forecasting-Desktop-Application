@@ -130,6 +130,14 @@ def test_rows_dated_in_the_future_are_left_out_of_the_dataset(client):
     assert model["training_end"] <= today.replace(day=1).isoformat()
 
 
+def test_upload_names_months_with_no_rows(client):
+    lines = monthly_csv(36).decode().splitlines()
+    del lines[1 + 14]  # March 2022
+    response = upload(client, ("\n".join(lines) + "\n").encode(), "gap.csv")
+    assert response.status_code == 201, response.text
+    assert [w for w in response.json()["warnings"] if "have no rows at all" in w and "no sales: March 2022." in w]
+
+
 def test_upload_of_excel_unicode_text(client):
     # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
     table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")

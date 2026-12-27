@@ -730,6 +730,41 @@ def far_from_the_rest(dates: pd.Series) -> pd.Series:
     return block.isin(isolated)
 
 
+def _first_of(month: int) -> pd.Timestamp:
+    """The first day of a month counted as year * 12 + month - 1."""
+    return pd.Timestamp(year=month // 12, month=month % 12 + 1, day=1)
+
+
+def months_without_rows(dates: pd.Series) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """The months between the first and the last date that no row is dated in, as runs of (first month, last month)."""
+    months = np.unique((dates.dt.year * 12 + dates.dt.month - 1).to_numpy())
+    gaps = np.flatnonzero(np.diff(months) > 1)
+    return [(_first_of(int(months[i]) + 1), _first_of(int(months[i + 1]) - 1)) for i in gaps]
+
+
+def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
+    if first == last:
+        return f"{first:%B %Y}"
+    return f"{first:%B} to {last:%B %Y}" if first.year == last.year else f"{first:%B %Y} to {last:%B %Y}"
+
+
+def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
+    """Say which months have no rows at all, because they are trained on as months in which nothing was sold."""
+    runs = months_without_rows(dates)
+    if not runs:
+        return None
+    count = sum((last.year - first.year) * 12 + last.month - first.month + 1 for first, last in runs)
+    named = [_month_span(first, last) for first, last in runs[:shown]]
+    if len(runs) > shown:
+        named.append(f"{len(runs) - shown} more")
+    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return (
+        f"{count} month(s) between the first and the last date have no rows at all, so they count as months with no "
+        f"sales: {listed}. If rows are missing from the file, add them and upload it again; if nothing was sold in "
+        f"{'that month' if count == 1 else 'those months'}, this warning can be ignored."
+    )
+
+
 def date_parse_rate(series: pd.Series) -> float:
     sample = series.astype(str).str.strip()
     sample = sample[sample != ""].drop_duplicates().head(300)
@@ -968,6 +1003,8 @@ def parse_sales_csv(
             "mistyped, correct it and upload the file again."
         )
         clean = clean.loc[~stray]
+    if empty := empty_months_warning(clean["date"]):
+        warnings.append(empty)
 
     clean = clean.sort_values("date", kind="stable").reset_index(drop=True)
     return ParsedSales(

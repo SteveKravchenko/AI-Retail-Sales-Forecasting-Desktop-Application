@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A month with no rows at all between the first and the last date of a sales file is named in the upload's warnings.
+  It counts as a month with no sales, and nothing said so: a daily file with March 2023 missing showed 0 units for
+  March between months of about 5,000, and the model trained on it had a MAPE of 13.9%. The warning lists the months,
+  for example "November 2022 to January 2023 and June 2023", and says to add the missing rows. Months in which only
+  some categories sold nothing are not named.
 - Rows dated after the day of the upload are no longer taken as sales. Only rows more than a year ahead were skipped,
   so a planned order or a mistyped year a few months ahead became part of the history: in a file that ended in
   November, three rows dated February and March turned December and January into months with no sales, training ran

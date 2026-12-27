@@ -659,7 +659,7 @@
     },
     {
       "id": "T032",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): warn when a month in the middle of a file has no sales at all",
       "area": "import",
       "priority": 2,
@@ -675,7 +675,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
     },
     {
       "id": "T033",
@@ -694,6 +695,26 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T034",
+      "status": "todo",
+      "title": "fix(forecast): do not train on quarterly or yearly files as months with no sales",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "A file with one row per quarter is stored as monthly sales with the two months in between at 0 units, and training then reports an accuracy it does not have. Confirmed on 2026-12-26: a quarterly file for 2019 to 2024 (about 3,000 units a quarter) trained a Prophet model with 99.96% accuracy, and the forecast for 2025 was 3,716 units in January, 0 in February, 16 in March, 3,749 in April, 0 in May and 19 in June. A buyer ordering by month would order nothing for two months in three. The user guide promises daily, weekly or monthly files, but nothing refuses others.",
+      "accept": [
+        "A file whose sales all fall on a regular cadence of two months or more (quarterly, half-yearly, yearly) is refused at upload with a message that names the cadence and asks for monthly, weekly or daily sales",
+        "Files with real gaps, a single missing month, or categories sold only in some months are still accepted",
+        "Tests cover quarterly and yearly files and the cases that must still be accepted"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
       ],
       "dependsOn": []
     }
