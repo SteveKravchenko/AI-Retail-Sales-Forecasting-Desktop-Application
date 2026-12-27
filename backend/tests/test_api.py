@@ -10,11 +10,12 @@ import sys
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from app.config import Settings
 from app.main import create_app
 from app.models import Base
+from app.services import dataset_service
 from app.services.llm_preprocessor import LlmPreprocessor
 
 from .conftest import MYSQL_URL, HashingEncoder, monthly_csv
@@ -739,3 +740,54 @@ def test_database_unavailable_returns_503(tmp_path):
         response = offline.get("/api/v1/datasets")
         assert response.status_code == 503
         assert "MySQL database is not reachable" in response.json()["detail"]
+
+
+# What the database driver says when it cannot connect, as the server has stopped.
+CANNOT_CONNECT = {
+    "sqlite": ("unable to open database file",),
+    "mysql": (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)"),
+}
+
+
+def test_database_lost_between_requests_returns_503_and_recovers(client, dataset):
+    db = client.app.state.ctx.db
+    db.RETRY_SECONDS = 0.0  # retry at once, as five seconds after the last attempt
+    assert client.get("/health").json()["database"]["connected"] is True
+
+    def refuse(*_args):
+        raise db.engine.dialect.loaded_dbapi.OperationalError(*CANNOT_CONNECT[client.backend])
+
+    event.listen(db.engine, "do_connect", refuse)  # the server stops: no new connection succeeds
+    db.engine.dispose()  # and the open ones are gone
+    try:
+        # The first request after the outage already says what is wrong, before any health check.
+        response = client.get("/api/v1/datasets")
+        assert response.status_code == 503, response.text
+        detail = response.json()["detail"]
+        assert detail.startswith(f"The {db.display_name} database is not reachable: ")
+        assert CANNOT_CONNECT[client.backend][-1] in detail
+        health = client.get("/health").json()  # and the health check agrees
+        assert health["status"] == "degraded" and health["database"]["connected"] is False
+        assert CANNOT_CONNECT[client.backend][-1] in health["database"]["error"]
+        assert client.post("/api/v1/models/train", json={"dataset_id": dataset["id"]}).status_code == 503
+    finally:
+        event.remove(db.engine, "do_connect", refuse)  # the server is back
+
+    assert client.get("/health").json()["database"]["connected"] is True
+    response = client.get("/api/v1/datasets")
+    assert response.status_code == 200
+    assert [d["id"] for d in response.json()] == [dataset["id"]]
+
+
+def test_query_errors_are_not_taken_for_a_lost_database(client, dataset, monkeypatch):
+    db = client.app.state.ctx.db
+
+    def bad_query(*_args, **_kwargs):
+        with db.session() as session:
+            session.execute(text("SELECT missing_column FROM datasets"))
+
+    monkeypatch.setattr(dataset_service, "list_datasets", bad_query)
+    response = TestClient(client.app, base_url=LOCAL, raise_server_exceptions=False).get("/api/v1/datasets")
+    assert response.status_code == 500
+    assert response.json()["detail"].startswith("Internal server error: ")
+    assert client.get("/health").json()["database"]["connected"] is True
