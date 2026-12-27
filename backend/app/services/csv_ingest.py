@@ -23,6 +23,7 @@ import io
 import logging
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -270,8 +271,19 @@ def decode_bytes(data: bytes) -> tuple[str, str]:
     raise CsvValidationError("Unable to decode the file. Please save it as UTF-8 CSV.")  # pragma: no cover
 
 
+def _first_lines(text: str, count: int) -> list[str]:
+    """``text.splitlines()[:count]``, without splitting the rest of a large file."""
+    size = 1 << 16
+    while True:
+        lines = text[:size].splitlines()
+        # With a line after them, the first *count* lines and their line breaks lie wholly inside the part split.
+        if len(lines) > count or size >= len(text):
+            return lines[:count]
+        size *= 4
+
+
 def sniff_delimiter(text: str) -> str:
-    sample = "\n".join(text.splitlines()[:20])
+    sample = "\n".join(_first_lines(text, 20))
     try:
         return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
     except csv.Error:
@@ -328,61 +340,91 @@ def read_xlsx_bytes(data: bytes) -> CsvTable:
 
 def read_csv_bytes(data: bytes) -> CsvTable:
     text, encoding = decode_bytes(data)
-    if not text.strip():
+    if not text or text.isspace():
         raise CsvValidationError("The uploaded file is empty.")
     delimiter = sniff_delimiter(text)
-    header, rows, long_rows = _read_rows(text, delimiter)
+    # The rows are read from the bytes a piece at a time, so the whole text is not held in memory while they are.
+    del text
+    with _text_stream(data, encoding) as stream:
+        header, cells, lines, long_rows = _read_rows(stream, delimiter)
     columns = _dedupe_headers(header)
-    if not rows and not long_rows:
+    if not lines and not long_rows:
         raise CsvValidationError("The CSV file has a header row but no data rows.")
-    frame = pd.DataFrame([cells for _, cells in rows], columns=columns, dtype=str)
+    frame = pd.DataFrame(dict(enumerate(cells)), dtype=str)
+    frame.columns = columns
+    del cells
     dropped: list[int] = []
     if long_rows:
         repair = _RowRepair(frame, delimiter)
-        for line, cells in long_rows:
-            repaired = repair(cells)
-            if repaired is None:
+        repaired: list[NumberedRow] = []
+        for line, row in long_rows:
+            fixed = repair(row)
+            if fixed is None:
                 dropped.append(line)
             else:
-                rows.append((line, repaired))
-        if not rows:
+                repaired.append((line, fixed))
+        if not lines and not repaired:
             raise CsvValidationError(
                 "Every row has more values than the header has columns. Put quotes around text that contains "
                 f"'{delimiter}', or check that the header names every column."
             )
-        rows.sort(key=lambda row: row[0])
-        frame = pd.DataFrame([cells for _, cells in rows], columns=columns, dtype=str)
-    return CsvTable(frame, delimiter, encoding, dropped, [line for line, _ in rows])
+        if repaired:
+            extra = pd.DataFrame([row for _, row in repaired], columns=columns, dtype=str)
+            lines += [line for line, _ in repaired]
+            order = np.argsort(lines, kind="stable")
+            frame = pd.concat([frame, extra], ignore_index=True).take(order).reset_index(drop=True)
+            lines = [lines[i] for i in order]
+    return CsvTable(frame, delimiter, encoding, dropped, lines)
+
+
+def _text_stream(data: bytes, encoding: str) -> io.TextIOWrapper:
+    """The text of *data*, decoded as it is read, with ``\\r\\n`` and ``\\r`` read as ``\\n``."""
+    buffer = io.BytesIO(data)  # shares the bytes instead of copying them
+    buffer.seek(next((len(bom) for bom, name in UTF16_BOMS if name == encoding), 0))
+    return io.TextIOWrapper(buffer, encoding=encoding, newline=None)
 
 
 NumberedRow = tuple[int, list[str]]  # line number in the file, cells
 
 
-def _read_rows(text: str, delimiter: str) -> tuple[list[str], list[NumberedRow], list[NumberedRow]]:
-    """Split the file into its header, the rows that fit it and the rows with too many values."""
-    reader = csv.reader(io.StringIO(text, newline=None), delimiter=delimiter, skipinitialspace=True)
+def _read_rows(
+    source: Iterable[str], delimiter: str
+) -> tuple[list[str], list[list[str]], list[int], list[NumberedRow]]:
+    """Split the file into its header, the cells of the rows that fit it by column, their line numbers, and the rows
+    with too many values.
+
+    A value that recurs, such as a date, product or category, is kept once and shared by the rows that hold it, which
+    takes a fraction of the memory of a copy in every row.
+    """
+    reader = csv.reader(source, delimiter=delimiter, skipinitialspace=True)
     header: list[str] | None = None
-    rows: list[NumberedRow] = []
+    columns: list[list[str]] = []
+    numbers: list[int] = []
     long_rows: list[NumberedRow] = []
+    shared: dict[str, str] = {}
     try:
         for cells in reader:
             if not any(cell.strip() for cell in cells):
                 continue
             if header is None:
                 header = [cell.strip() for cell in cells]
+                columns = [[] for _ in header]
                 continue
             width = len(header)
             while len(cells) > width and not cells[-1].strip():
                 cells.pop()  # spreadsheets often end every line with extra delimiters
             if len(cells) > width:
                 long_rows.append((reader.line_num, cells))
-            else:
-                rows.append((reader.line_num, cells + [""] * (width - len(cells))))
+                continue
+            cells += [""] * (width - len(cells))
+            for column, cell in zip(columns, cells, strict=True):
+                column.append(shared.setdefault(cell, cell))
+            numbers.append(reader.line_num)
     except csv.Error as exc:
         raise CsvValidationError(
             f"Could not read the CSV file at line {reader.line_num}: {exc}. Check for a quote that is never closed."
         ) from exc
-    return header or [], rows, long_rows
+    return header or [], columns, numbers, long_rows
 
 
 class _RowRepair:
@@ -688,6 +730,41 @@ def far_from_the_rest(dates: pd.Series) -> pd.Series:
     return block.isin(isolated)
 
 
+def _first_of(month: int) -> pd.Timestamp:
+    """The first day of a month counted as year * 12 + month - 1."""
+    return pd.Timestamp(year=month // 12, month=month % 12 + 1, day=1)
+
+
+def months_without_rows(dates: pd.Series) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """The months between the first and the last date that no row is dated in, as runs of (first month, last month)."""
+    months = np.unique((dates.dt.year * 12 + dates.dt.month - 1).to_numpy())
+    gaps = np.flatnonzero(np.diff(months) > 1)
+    return [(_first_of(int(months[i]) + 1), _first_of(int(months[i + 1]) - 1)) for i in gaps]
+
+
+def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
+    if first == last:
+        return f"{first:%B %Y}"
+    return f"{first:%B} to {last:%B %Y}" if first.year == last.year else f"{first:%B %Y} to {last:%B %Y}"
+
+
+def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
+    """Say which months have no rows at all, because they are trained on as months in which nothing was sold."""
+    runs = months_without_rows(dates)
+    if not runs:
+        return None
+    count = sum((last.year - first.year) * 12 + last.month - first.month + 1 for first, last in runs)
+    named = [_month_span(first, last) for first, last in runs[:shown]]
+    if len(runs) > shown:
+        named.append(f"{len(runs) - shown} more")
+    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return (
+        f"{count} month(s) between the first and the last date have no rows at all, so they count as months with no "
+        f"sales: {listed}. If rows are missing from the file, add them and upload it again; if nothing was sold in "
+        f"{'that month' if count == 1 else 'those months'}, this warning can be ignored."
+    )
+
+
 def date_parse_rate(series: pd.Series) -> float:
     sample = series.astype(str).str.strip()
     sample = sample[sample != ""].drop_duplicates().head(300)
@@ -838,6 +915,14 @@ def detect_column_mapping(
 # ---------------------------------------------------------------------- main entry
 
 
+def _where(table: CsvTable, written: pd.Series, rows: pd.Index, shown: int = 5) -> str:
+    """The dates of *rows* as the file writes them, with their lines (rows, in a workbook): the first few, then a count."""
+    place = "row" if table.sheet else "line"
+    named = [f"{str(written[i]).strip()} ({place} {table.lines[i]})" for i in rows[:shown]]
+    more = f" and {len(rows) - len(named)} more" if len(rows) > len(named) else ""
+    return f"{', '.join(named)}{more}"
+
+
 def parse_sales_csv(
     data: bytes,
     preprocessor: LlmPreprocessor | None = None,
@@ -894,27 +979,32 @@ def parse_sales_csv(
     if clean.empty:
         raise CsvValidationError("No valid rows found: every row is missing a valid date or units value.")
 
-    future_cutoff = pd.Timestamp.today().normalize() + pd.DateOffset(years=1)
-    too_far = clean["date"] > future_cutoff
-    if too_far.any():
-        warnings.append(f"{int(too_far.sum())} row(s) dated more than a year in the future were skipped.")
-        clean = clean.loc[~too_far]
-    if clean.empty:  # pragma: no cover - defensive
-        raise CsvValidationError("No valid rows remain after validation.")
+    written = raw[mapping["date"]]
+    today = pd.Timestamp.today().normalize()
+    future = clean["date"] > today
+    if future.any():
+        warnings.append(
+            f"{int(future.sum())} row(s) skipped because they are dated in the future, after today "
+            f"({today.day} {today:%B %Y}): {_where(table, written, clean.index[future])}. Sales cannot have happened "
+            "yet; if a year was mistyped, correct it and upload the file again."
+        )
+        clean = clean.loc[~future]
+    if clean.empty:
+        raise CsvValidationError(
+            f"No valid rows found: every row is dated in the future, after today ({today.day} {today:%B %Y})."
+        )
 
     stray = far_from_the_rest(clean["date"])
     if stray.any():
         kept = clean.loc[~stray, "date"]
-        written = raw[mapping["date"]].astype(str).str.strip()
-        place = "row" if table.sheet else "line"
-        named = [f"{written[i]} ({place} {table.lines[i]})" for i in clean.index[stray][:5]]
-        more = f" and {int(stray.sum()) - len(named)} more" if stray.sum() > len(named) else ""
         warnings.append(
             f"{int(stray.sum())} row(s) skipped because their dates are far from the rest of the file, which runs from "
-            f"{kept.min():%B %Y} to {kept.max():%B %Y}: {', '.join(named)}{more}. If a year was mistyped, correct it "
-            "and upload the file again."
+            f"{kept.min():%B %Y} to {kept.max():%B %Y}: {_where(table, written, clean.index[stray])}. If a year was "
+            "mistyped, correct it and upload the file again."
         )
         clean = clean.loc[~stray]
+    if empty := empty_months_warning(clean["date"]):
+        warnings.append(empty)
 
     clean = clean.sort_values("date", kind="stable").reset_index(drop=True)
     return ParsedSales(

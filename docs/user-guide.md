@@ -88,8 +88,15 @@ upload's warnings. So are quantities that cannot be real: `inf`, `Infinity`, and
 comma inside text that is not in quotes is handled when its place is clear, for example in a note at the end of the
 row. Otherwise the row is skipped and the warning names its line (its row, in a workbook). A few rows dated a year or more away
 from the rest of the file, such as `1924` typed for `2024`, are skipped too, and the warning names their dates and lines;
-a longer stretch of real history on the far side of a gap is kept. At least **6 months** of history are needed to train
-a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
+a longer stretch of real history on the far side of a gap is kept. Rows dated after the day of the upload, such as
+planned orders or a mistyped year, are skipped and named in the same way, because those sales cannot have happened
+yet. At least **6 months** of history are needed to train a model, and 2 years or more give better seasonality. Files
+can be up to 50 MB.
+
+**A month with no rows at all** between the first and the last date counts as a month in which nothing was sold, for
+training and in the charts. A missed export usually causes it, so the upload's warnings name such months. If rows are
+missing, add them and upload the file again; if the store really sold nothing that month, the warning can be ignored.
+Months in which only some categories sold nothing are normal and are not named.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
@@ -282,4 +289,5 @@ where the logs are.
 | About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded; the reason follows in brackets, and `backend.log` has the details. Forecasts still work using keyword rules. "GPT switched off" appears only when *Use GPT to read the sales file* is off in Settings. |
 | About shows "GPT-2 until the GPT model … answers" | The chosen GPT server did not answer or refused the request; the reason follows. Start Ollama or LM Studio, or check the API key and the account's credit, then **Restart service**. GPT-2 does the work meanwhile. |
 | **Load models** says "Nothing answers at …" | Ollama or LM Studio is not running, or its server address differs. In LM Studio, start the server on the Developer tab. |
+| "Settings were reset" when the app opens | The settings file could not be read, for example after a crash or a disk error, so the app started with the default settings. The old file is kept next to it as `settings.unreadable-<date>-<time>.json` in `%APPDATA%\RetailSalesForecasting`. Open it in Notepad to see your old settings and enter them again in Settings. The database password and API key in it are encrypted, so type those again. |
 | Anything else | Logs are in `%LOCALAPPDATA%\RetailSalesForecasting\logs` (desktop) and `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs` (service). |

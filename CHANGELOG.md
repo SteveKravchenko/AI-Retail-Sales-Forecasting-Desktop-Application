@@ -33,9 +33,34 @@ All notable changes to this project are documented here. The format follows
   because they did not help on the earlier periods; five of the six categories still use them. The Train Model page
   says which months chose the model, and with less than about a year and a half of history, when the last months
   have to be used for both, the Accuracy tile says so. Training takes up to twice as long.
+- Large CSV files take less than half the memory to upload. A 40 MB file with 695,000 rows took the service to 1.1 GB,
+  enough to fail or stall an 8 GB office PC that also runs MySQL and GPT-2; it now peaks at about 510 MB, and the
+  upload is about a fifth quicker. Values that recur, such as dates, products and categories, are kept once instead of
+  in every row, the file is decoded a piece at a time, and rows are prepared for the database a chunk at a time. The
+  data read is unchanged.
 
 ### Fixed
 
+- A month with no rows at all between the first and the last date of a sales file is named in the upload's warnings.
+  It counts as a month with no sales, and nothing said so: a daily file with March 2023 missing showed 0 units for
+  March between months of about 5,000, and the model trained on it had a MAPE of 13.9%. The warning lists the months,
+  for example "November 2022 to January 2023 and June 2023", and says to add the missing rows. Months in which only
+  some categories sold nothing are not named.
+- Rows dated after the day of the upload are no longer taken as sales. Only rows more than a year ahead were skipped,
+  so a planned order or a mistyped year a few months ahead became part of the history: in a file that ended in
+  November, three rows dated February and March turned December and January into months with no sales, training ran
+  to February with a MAPE of 56%, and **Start Month** moved to March. Such rows are now skipped, and the upload's
+  warnings give their number and the first few dates with their lines. Rows dated on the day of the upload are kept.
+- When MySQL stops or the connection to it drops while the app is open, uploads, training, forecasts and the other
+  pages say so straight away: "The MySQL database is not reachable:" followed by MySQL's own message, as they already
+  did when the service started without the database. They used to fail with "Internal server error:
+  OperationalError" until the next health check, up to 15 seconds later, noticed the database was gone. The service
+  tries the database again at most every five seconds and carries on by itself once it is back; errors that are not
+  about the connection are reported as before.
+- A settings file that cannot be read is no longer lost. The app started with the default settings and overwrote the
+  file at the next save, so the database connection and the saved password were gone without a word. Now the file is
+  kept next to it as `settings.unreadable-<date>-<time>.json`, and when the app opens a message says that the
+  settings were reset and where the old file is.
 - The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
   GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
   sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with

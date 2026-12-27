@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import tracemalloc
+
 import pandas as pd
 import pytest
 
 from app.services.csv_ingest import (
     CsvValidationError,
+    _first_lines,
     _parse_number,
     detect_column_mapping,
     parse_dates,
@@ -343,6 +346,40 @@ def _daily_csv(days, typos: dict[int, str]) -> bytes:
     return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
 
 
+def test_rows_dated_after_today_are_skipped_and_named():
+    today = pd.Timestamp.today().normalize()
+    days = pd.date_range(today - pd.Timedelta(days=99), today, freq="D")
+    soon, later = today + pd.Timedelta(days=20), today + pd.DateOffset(years=2)
+    ahead = [soon, soon + pd.Timedelta(days=1), later]
+    data = _daily_csv(days.append(pd.DatetimeIndex(ahead)), {})
+
+    parsed = parse_sales_csv(data)
+    assert parsed.frame["date"].max() == today  # sales dated today are kept
+    assert len(parsed.frame) == len(days)
+    assert parsed.rejected_rows == 3
+    (warning,) = [w for w in parsed.warnings if "in the future" in w]
+    first = len(days) + 2  # the header is line 1
+    assert warning.startswith(f"3 row(s) skipped because they are dated in the future, after today ({today.day} ")
+    assert f"{soon:%Y-%m-%d} (line {first}), " in warning
+    assert f"{later:%Y-%m-%d} (line {first + 2})" in warning
+
+
+def test_a_few_weeks_ahead_is_not_taken_for_sales_in_a_monthly_file():
+    this_month = pd.Timestamp.today().normalize().replace(day=1)
+    months = pd.date_range(end=this_month - pd.DateOffset(months=1), periods=24, freq="MS")
+    months = months.append(pd.DatetimeIndex([this_month + pd.DateOffset(months=2)]))  # a planned order
+    parsed = parse_sales_csv(_daily_csv(months, {}))
+    assert parsed.frame["date"].max() == this_month - pd.DateOffset(months=1)
+    assert parsed.rejected_rows == 1
+    assert [w for w in parsed.warnings if f"{months[-1]:%Y-%m-%d} (line 26)" in w]
+
+
+def test_a_file_dated_only_in_the_future_is_refused():
+    start = pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
+    with pytest.raises(CsvValidationError, match="every row is dated in the future, after today"):
+        parse_sales_csv(_daily_csv(pd.date_range(start, periods=30, freq="D"), {}))
+
+
 DAYS = pd.date_range("2022-01-01", "2024-12-31", freq="D")
 
 
@@ -380,6 +417,46 @@ def test_long_genuine_histories_are_kept(months):
     parsed = parse_sales_csv(_sales_csv(months.strftime("%Y-%m-%d")))
     assert list(parsed.frame["date"]) == list(months)
     assert not [w for w in parsed.warnings if "far from" in w]
+
+
+def _empty_months_warning(parsed):
+    found = [w for w in parsed.warnings if "have no rows at all" in w]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def test_a_month_with_no_rows_between_others_is_named():
+    parsed = parse_sales_csv(_daily_csv(DAYS[(DAYS.year != 2023) | (DAYS.month != 3)], {}))
+    assert _empty_months_warning(parsed) == (
+        "1 month(s) between the first and the last date have no rows at all, so they count as months with no sales: "
+        "March 2023. If rows are missing from the file, add them and upload it again; if nothing was sold in that "
+        "month, this warning can be ignored."
+    )
+    assert parsed.rejected_rows == 0
+
+    monthly = parse_sales_csv(_sales_csv(MONTHS.delete(5).strftime("%Y-%m-%d")))  # one row per month, June missing
+    assert "no sales: June 2023." in _empty_months_warning(monthly)
+
+
+def test_several_months_with_no_rows_are_named_as_stretches():
+    missing = ((DAYS >= "2022-11-01") & (DAYS < "2023-02-01")) | ((DAYS.year == 2023) & (DAYS.month == 6))
+    warning = _empty_months_warning(parse_sales_csv(_daily_csv(DAYS[~missing], {})))
+    assert warning.startswith("4 month(s) between the first and the last date have no rows at all")
+    assert "no sales: November 2022 to January 2023 and June 2023. " in warning
+    assert "if nothing was sold in those months" in warning
+
+    quarterly = parse_sales_csv(_sales_csv(pd.date_range("2022-01-01", "2024-10-01", freq="3MS").strftime("%Y-%m-%d")))
+    warning = _empty_months_warning(quarterly)
+    assert warning.startswith("22 month(s) between")
+    assert "February to March 2022, May to June 2022, " in warning
+    assert "February to March 2023 and 6 more. " in warning
+
+
+def test_months_without_sales_in_one_category_only_do_not_warn():
+    rows = [f"{d:%Y-%m-%d},Bread,Grocery,{100 + i % 7}" for i, d in enumerate(DAYS)]
+    rows += [f"{d:%Y-%m-%d},Tinsel,Christmas,5" for d in DAYS if d.month == 12]  # sold in December only
+    parsed = parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
+    assert _empty_months_warning(parsed) is None
 
 
 def test_duplicate_and_blank_headers_are_made_unique():
@@ -439,3 +516,45 @@ def test_unclosed_quote_names_the_line():
 def test_sniff_delimiter_tab_and_pipe():
     assert sniff_delimiter("a\tb\n1\t2\n") == "\t"
     assert sniff_delimiter("a|b\n1|2\n") == "|"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a\nb\n",
+        "y\n" * 19 + "x" * (65_536 - 39) + "\r\n" + "z\n" * 5,  # the twentieth line break straddles the first piece
+        "x" * 65_535 + "\r\n" + "y\r" * 30,
+        "x" * 70_000 + "\n" + "y\n" * 5,  # fewer lines than asked for, longer than one piece
+        ("z" * 5_000 + "\u2028") * 30,
+    ],
+)
+def test_first_lines_are_those_of_the_whole_text(text):
+    assert _first_lines(text, 20) == text.splitlines()[:20]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_rows_are_read_the_same_with_any_line_break(newline):
+    text = newline.join(["Date,Units,Notes", '2024-01-01,5,"two', 'lines"', "2024-01-02,6,ok", ""])
+    table = read_csv_bytes(text.encode())
+    assert table.frame["Notes"].tolist() == ["two\nlines", "ok"]
+    assert table.lines == [3, 4]
+
+
+def test_a_repaired_row_keeps_its_place_and_line_number():
+    table = read_csv_bytes(b"Date,Units,Notes\n2024-01-01,5,ok\n2024-01-02,6,big sale, 20% off\n2024-01-03,7,ok\n")
+    assert table.frame["Notes"].tolist() == ["ok", "big sale, 20% off", "ok"]
+    assert table.frame.index.tolist() == [0, 1, 2]
+    assert table.lines == [2, 3, 4]
+
+
+def test_a_large_file_is_read_without_a_copy_of_every_value(sample_csv):
+    # The same dates, products and categories fill page after page of a sales file. Each is kept once, and the file is
+    # decoded a piece at a time, so reading takes about 3.5 times the file's size. With a copy in every row, it took 13.
+    tracemalloc.start()
+    try:
+        table = read_csv_bytes(sample_csv)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(table.frame) > 25_000
+    assert peak < 6 * len(sample_csv)

@@ -245,7 +245,7 @@
         "backend/sql/schema.mysql.sql"
       ],
       "dependsOn": [],
-      "doneOn": "2026-12-24"
+      "doneOn": "2026-12-26"
     },
     {
       "id": "T013",
@@ -291,7 +291,7 @@
     },
     {
       "id": "T015",
-      "status": "todo",
+      "status": "done",
       "title": "perf(ingest): use less memory for large sales files",
       "area": "performance",
       "priority": 3,
@@ -306,11 +306,12 @@
         "backend/app/services/csv_ingest.py",
         "backend/app/services/dataset_service.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-25"
     },
     {
       "id": "T016",
-      "status": "todo",
+      "status": "done",
       "title": "fix(desktop): keep a damaged settings file for recovery",
       "area": "reliability",
       "priority": 3,
@@ -324,11 +325,12 @@
       "files": [
         "desktop/src/RetailForecast.Core/Services/AppSettings.cs"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-25"
     },
     {
       "id": "T017",
-      "status": "todo",
+      "status": "done",
       "title": "test(backend): cover database outages and GPT-2 fallbacks",
       "area": "tests",
       "priority": 3,
@@ -342,7 +344,8 @@
         "backend/tests/test_database.py",
         "backend/tests/test_llm_preprocessor.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-25"
     },
     {
       "id": "T018",
@@ -608,6 +611,111 @@
         "desktop/src/RetailForecast.Desktop/Views/UploadView.xaml",
         "docs/user-guide.md",
         "README.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T030",
+      "status": "done",
+      "title": "fix(api): say the database is unreachable when it goes away between requests",
+      "area": "reliability",
+      "priority": 2,
+      "risk": "medium",
+      "why": "When MySQL stops or the connection drops after the service has connected, every upload, training run and forecast fails with 500 'Internal server error: OperationalError', which the desktop shows as is, until the next health check (every 15 s) notices and requests start getting the clear 503 'The MySQL database is not reachable: ...'. Confirmed on 2026-12-25 by making the engine's connections fail after a first request in a TestClient: GET /api/v1/datasets answered 500, then /health reported the database disconnected, and only then did /datasets answer 503.",
+      "accept": [
+        "A request made while the database cannot be reached answers 503 with the database's own error, also before any health check",
+        "The service marks the database as not ready, so /health and later requests agree, and it recovers by itself when the database is back",
+        "Errors that are not about the connection (a constraint or a bad query) still answer as they do today",
+        "An API test covers the outage between two requests and the recovery"
+      ],
+      "files": [
+        "backend/app/database.py",
+        "backend/tests/test_api.py",
+        "backend/tests/test_database.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
+    },
+    {
+      "id": "T031",
+      "status": "done",
+      "title": "fix(ingest): set aside rows dated after the day of the upload",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "Rows dated in the future are only skipped when they are more than a year ahead, so anything up to a year ahead is taken as sales that already happened. Confirmed on 2026-12-26: a daily file for January 2024 to November 2026 with three extra rows dated February and March 2027 was read with no warning; December 2026 and January 2027 became months with 0 units, February 2027 1,000 units, training ran to February 2027 with a MAPE of 55.8%, and the next forecast month was March 2027. The upload even advised adding a row dated 31 March 2027. Planned orders, a mistyped year or a wrong date format put such rows in real files.",
+      "accept": [
+        "Rows dated after the day of the upload are skipped with a warning that gives their number and the first few dates with their line or row numbers",
+        "Months, training and the next forecast month are worked out without them",
+        "Rows dated on the day of the upload are kept",
+        "A test covers a file with rows a few weeks and more than a year ahead"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
+    },
+    {
+      "id": "T032",
+      "status": "done",
+      "title": "fix(ingest): warn when a month in the middle of a file has no sales at all",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "A month that has no rows at all between months that do is silently counted as a month with 0 units sold. Confirmed on 2026-12-26: a daily file for 2022 to 2024 with every row of March 2023 missing uploaded with no warning, March 2023 showed 0 units between about 4,800 and 5,700, and the trained model's MAPE was 13.9%. A missed export or a lost file is the usual cause, and the buyer is never told.",
+      "accept": [
+        "Uploading a file in which whole months have no rows between the first and last month warns and names those months",
+        "The warning says they count as months with no sales and how to fix the file if rows are missing",
+        "Months that only some categories have no sales in do not warn",
+        "A test covers one and several empty months"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-26"
+    },
+    {
+      "id": "T033",
+      "status": "todo",
+      "title": "fix(ingest): say which values cannot be read when the date or units column is found by name",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "When a column is named 'Date' or 'Units Sold' but its values cannot be read, the upload says 'Could not find a units sold / quantity column. Columns found: Date, Product, Units Sold. Rename the columns (e.g. 'Date', 'Units Sold') or provide an explicit column mapping.' The column already has that name, and the desktop app has no way to give a column mapping. Confirmed on 2026-12-26 with units written as '3 pcs' and with dates exported by Excel as serial numbers such as 45296.",
+      "accept": [
+        "When a column's name matches the date or units field but too few of its values can be read, the message names the column and shows a few values it could not read",
+        "It no longer tells the buyer to rename a column that already has the right name, or to give a column mapping",
+        "Files with no matching column name keep a message that lists the columns found",
+        "Tests cover units with text after the number and dates written as numbers"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T034",
+      "status": "todo",
+      "title": "fix(forecast): do not train on quarterly or yearly files as months with no sales",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "A file with one row per quarter is stored as monthly sales with the two months in between at 0 units, and training then reports an accuracy it does not have. Confirmed on 2026-12-26: a quarterly file for 2019 to 2024 (about 3,000 units a quarter) trained a Prophet model with 99.96% accuracy, and the forecast for 2025 was 3,716 units in January, 0 in February, 16 in March, 3,749 in April, 0 in May and 19 in June. A buyer ordering by month would order nothing for two months in three. The user guide promises daily, weekly or monthly files, but nothing refuses others.",
+      "accept": [
+        "A file whose sales all fall on a regular cadence of two months or more (quarterly, half-yearly, yearly) is refused at upload with a message that names the cadence and asks for monthly, weekly or daily sales",
+        "Files with real gaps, a single missing month, or categories sold only in some months are still accepted",
+        "Tests cover quarterly and yearly files and the cases that must still be accepted"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
       ],
       "dependsOn": []
     }

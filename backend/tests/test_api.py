@@ -6,13 +6,16 @@ import asyncio
 import io
 import json
 import sys
+from datetime import date, timedelta
 
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, text
 
 from app.config import Settings
 from app.main import create_app
+from app.services import dataset_service
 from app.services.llm_preprocessor import LlmPreprocessor
 
 from .conftest import MYSQL_URL, HashingEncoder, monthly_csv, reset_mysql
@@ -97,6 +100,32 @@ def test_upload_with_name_and_mapping_override(client):
     body = response.json()
     assert body["name"] == "My data"
     assert body["preprocessing"]["column_mapping_methods"] == {"date": "override", "units": "override"}
+
+
+def test_rows_dated_in_the_future_are_left_out_of_the_dataset(client):
+    today = date.today()
+    days = pd.date_range(today - timedelta(days=240), today - timedelta(days=1), freq="D")
+    rows = [f"{d:%Y-%m-%d},Widget,{100 + d.day % 7}" for d in days]
+    rows.append(f"{today + timedelta(days=70):%Y-%m-%d},Widget,900")  # a planned order
+    response = upload(client, ("Date,Product,Units Sold\n" + "\n".join(rows) + "\n").encode(), "orders.csv")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["date_max"] == f"{days[-1]:%Y-%m-%d}"
+    assert (body["row_count"], body["rejected_rows"]) == (len(days), 1)
+    assert [w for w in body["warnings"] if w.startswith("1 row(s) skipped because they are dated in the future")]
+    next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+    assert body["next_forecast_month"] <= next_month.isoformat()
+
+    model = client.post("/api/v1/models/train", json={"dataset_id": body["id"]}).json()
+    assert model["training_end"] <= today.replace(day=1).isoformat()
+
+
+def test_upload_names_months_with_no_rows(client):
+    lines = monthly_csv(36).decode().splitlines()
+    del lines[1 + 14]  # March 2022
+    response = upload(client, ("\n".join(lines) + "\n").encode(), "gap.csv")
+    assert response.status_code == 201, response.text
+    assert [w for w in response.json()["warnings"] if "have no rows at all" in w and "no sales: March 2022." in w]
 
 
 def test_upload_of_excel_unicode_text(client):
@@ -728,3 +757,54 @@ def test_database_unavailable_returns_503(tmp_path):
         response = offline.get("/api/v1/datasets")
         assert response.status_code == 503
         assert "MySQL database is not reachable" in response.json()["detail"]
+
+
+# What the database driver says when it cannot connect, as the server has stopped.
+CANNOT_CONNECT = {
+    "sqlite": ("unable to open database file",),
+    "mysql": (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)"),
+}
+
+
+def test_database_lost_between_requests_returns_503_and_recovers(client, dataset):
+    db = client.app.state.ctx.db
+    db.RETRY_SECONDS = 0.0  # retry at once, as five seconds after the last attempt
+    assert client.get("/health").json()["database"]["connected"] is True
+
+    def refuse(*_args):
+        raise db.engine.dialect.loaded_dbapi.OperationalError(*CANNOT_CONNECT[client.backend])
+
+    event.listen(db.engine, "do_connect", refuse)  # the server stops: no new connection succeeds
+    db.engine.dispose()  # and the open ones are gone
+    try:
+        # The first request after the outage already says what is wrong, before any health check.
+        response = client.get("/api/v1/datasets")
+        assert response.status_code == 503, response.text
+        detail = response.json()["detail"]
+        assert detail.startswith(f"The {db.display_name} database is not reachable: ")
+        assert CANNOT_CONNECT[client.backend][-1] in detail
+        health = client.get("/health").json()  # and the health check agrees
+        assert health["status"] == "degraded" and health["database"]["connected"] is False
+        assert CANNOT_CONNECT[client.backend][-1] in health["database"]["error"]
+        assert client.post("/api/v1/models/train", json={"dataset_id": dataset["id"]}).status_code == 503
+    finally:
+        event.remove(db.engine, "do_connect", refuse)  # the server is back
+
+    assert client.get("/health").json()["database"]["connected"] is True
+    response = client.get("/api/v1/datasets")
+    assert response.status_code == 200
+    assert [d["id"] for d in response.json()] == [dataset["id"]]
+
+
+def test_query_errors_are_not_taken_for_a_lost_database(client, dataset, monkeypatch):
+    db = client.app.state.ctx.db
+
+    def bad_query(*_args, **_kwargs):
+        with db.session() as session:
+            session.execute(text("SELECT missing_column FROM datasets"))
+
+    monkeypatch.setattr(dataset_service, "list_datasets", bad_query)
+    response = TestClient(client.app, base_url=LOCAL, raise_server_exceptions=False).get("/api/v1/datasets")
+    assert response.status_code == 500
+    assert response.json()["detail"].startswith("Internal server error: ")
+    assert client.get("/health").json()["database"]["connected"] is True

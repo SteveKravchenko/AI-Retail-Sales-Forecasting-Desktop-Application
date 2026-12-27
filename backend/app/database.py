@@ -2,7 +2,8 @@
 
 The service starts even when MySQL is unreachable: :class:`Database` retries
 initialisation lazily so the desktop client can show a "MySQL Disconnected"
-status and recover automatically once the server comes up.
+status and recover automatically once the server comes up. A request that
+loses the database later is answered the same way, and marks it not ready.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from contextlib import contextmanager
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import URL, Engine, make_url
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .migrations import SchemaUpgradeError, upgrade
@@ -139,14 +140,36 @@ class Database:
     def ping(self) -> tuple[bool, str | None]:
         if not self._ready and not self.initialize():
             return False, self._last_error
+        return self._check_connection()
+
+    def _check_connection(self) -> tuple[bool, str | None]:
+        """Connect and run ``SELECT 1``; when that fails, the database is not ready until it can be set up again."""
         try:
             with self.engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
         except SQLAlchemyError as exc:
             self._last_error = _short_error(exc)
             self._ready = False
+            self._last_attempt = time.monotonic()  # the next attempt waits RETRY_SECONDS, as after a failed start
             return False, self._last_error
         return True, None
+
+    def _lost_database(self, exc: BaseException) -> str | None:
+        """Why the database is unreachable when *exc* came from losing it, or ``None`` for any other error.
+
+        A connection that failed or dropped raises OperationalError or InterfaceError, but so do some errors in a
+        query (SQLite reports a missing column that way, MySQL a deadlock), so a new connection decides which it was.
+        """
+        if not isinstance(exc, DBAPIError):
+            return None
+        if not (exc.connection_invalidated or isinstance(exc, (OperationalError, InterfaceError))):
+            return None
+        connected, error = self._check_connection()
+        if not connected:
+            log.warning("Lost the database: %s", error)
+            return error
+        # The connection dropped, but the server answers again: this request still failed for that reason.
+        return _short_error(exc) if exc.connection_invalidated else None
 
     def server_version(self) -> str | None:
         try:
@@ -167,8 +190,10 @@ class Database:
         try:
             yield session
             session.commit()
-        except Exception:
+        except Exception as exc:
             session.rollback()
+            if reason := self._lost_database(exc):
+                raise DatabaseUnavailableError(reason) from exc
             raise
         finally:
             session.close()
