@@ -114,6 +114,12 @@ public sealed class PassthroughSecretProtector : ISecretProtector
 
 public interface ISettingsStore
 {
+    /// <summary>
+    /// Why the last <see cref="Load"/> gave the default settings, worded for the user; <c>null</c> when the settings
+    /// were read or there were none yet.
+    /// </summary>
+    string? LoadProblem { get; }
+
     AppSettings Load();
 
     void Save(AppSettings settings);
@@ -121,6 +127,9 @@ public interface ISettingsStore
 
 public sealed class JsonSettingsStore : ISettingsStore
 {
+    private const string ResetMessage =
+        "Your settings could not be read, so Retail Sales Forecasting started with the default settings.";
+
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -137,8 +146,11 @@ public sealed class JsonSettingsStore : ISettingsStore
 
     public string FilePath { get; }
 
+    public string? LoadProblem { get; private set; }
+
     public AppSettings Load()
     {
+        LoadProblem = null;
         try
         {
             if (File.Exists(FilePath))
@@ -149,11 +161,45 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            // A corrupt settings file must never prevent the application from starting.
+            // A damaged settings file must never prevent the application from starting, nor be lost to the next save.
             AppLog.Warn($"Settings could not be read ({ex.Message}); using defaults.");
+            LoadProblem = KeepUnreadableFile();
         }
 
         return new AppSettings();
+    }
+
+    /// <summary>Moves the unreadable file out of the way of the next save and says where it went.</summary>
+    private string KeepUnreadableFile()
+    {
+        try
+        {
+            var kept = UnusedPath(DateTime.Now);
+            File.Move(FilePath, kept);
+            AppLog.Warn($"The unreadable settings file was kept as {kept}.");
+            return $"{ResetMessage} The old file was kept as {kept}. Check the service and database connection on the Settings page.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"The unreadable settings file could not be kept ({ex.Message}).");
+            return $"{ResetMessage} The old file, {FilePath}, could not be kept under another name and will be replaced when the "
+                + "settings are saved. Copy it somewhere else first if you need what it holds.";
+        }
+    }
+
+    /// <summary>settings.json becomes settings.unreadable-20261225-143000.json, with -2, -3 … if that is taken.</summary>
+    private string UnusedPath(DateTime now)
+    {
+        var folder = Path.GetDirectoryName(FilePath) ?? string.Empty;
+        var stem = $"{Path.GetFileNameWithoutExtension(FilePath)}.unreadable-{now:yyyyMMdd-HHmmss}";
+        var extension = Path.GetExtension(FilePath);
+        var path = Path.Combine(folder, stem + extension);
+        for (var n = 2; File.Exists(path); n++)
+        {
+            path = Path.Combine(folder, $"{stem}-{n}{extension}");
+        }
+
+        return path;
     }
 
     public void Save(AppSettings settings)

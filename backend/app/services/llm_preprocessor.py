@@ -412,7 +412,7 @@ class LlmPreprocessor:
                     centroids[label] = centroid / np.linalg.norm(centroid)
                 self._centroids = centroids
                 self._space = space
-            except Exception as exc:  # pragma: no cover - depends on environment
+            except Exception as exc:  # the weights cannot be loaded, or the model fails to run
                 self.load_error = f"{type(exc).__name__}: {exc}"
                 log.warning("GPT-2 unavailable, falling back to lexicon preprocessing: %s", self.load_error)
                 return False

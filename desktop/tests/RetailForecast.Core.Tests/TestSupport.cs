@@ -177,6 +177,8 @@ public sealed class InMemorySettingsStore(AppSettings? initial = null) : ISettin
 
     public int Saves { get; private set; }
 
+    public string? LoadProblem { get; set; }
+
     public AppSettings Load() => Stored;
 
     public void Save(AppSettings settings)

@@ -30,9 +30,18 @@ All notable changes to this project are documented here. The format follows
 - The forecasting service's Python packages are locked to exact versions in `backend/locks/` (Windows and Linux).
   The installer bundled whatever was newest on the day it was built, so a breaking release of Prophet, pandas or
   PyTorch could reach users without any change in this repository. CI tests the same versions the installer bundles.
+- Large CSV files take less than half the memory to upload. A 40 MB file with 695,000 rows took the service to 1.1 GB,
+  enough to fail or stall an 8 GB office PC that also runs MySQL and GPT-2; it now peaks at about 510 MB, and the
+  upload is about a fifth quicker. Values that recur, such as dates, products and categories, are kept once instead of
+  in every row, the file is decoded a piece at a time, and rows are prepared for the database a chunk at a time. The
+  data read is unchanged.
 
 ### Fixed
 
+- A settings file that cannot be read is no longer lost. The app started with the default settings and overwrote the
+  file at the next save, so the database connection and the saved password were gone without a word. Now the file is
+  kept next to it as `settings.unreadable-<date>-<time>.json`, and when the app opens a message says that the
+  settings were reset and where the old file is.
 - The PDF report names the model that made the forecast. Its last line always said "Prophet time-series model with
   GPT preprocessing", also for forecasts from the seasonal-trend model, which is used when Prophet cannot fit the
   sales, and when GPT was switched off. It now says, for example, "Seasonal trend model" or "Prophet model with
