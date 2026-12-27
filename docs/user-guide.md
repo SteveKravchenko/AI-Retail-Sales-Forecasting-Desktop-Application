@@ -88,8 +88,10 @@ upload's warnings. So are quantities that cannot be real: `inf`, `Infinity`, and
 comma inside text that is not in quotes is handled when its place is clear, for example in a note at the end of the
 row. Otherwise the row is skipped and the warning names its line (its row, in a workbook). A few rows dated a year or more away
 from the rest of the file, such as `1924` typed for `2024`, are skipped too, and the warning names their dates and lines;
-a longer stretch of real history on the far side of a gap is kept. At least **6 months** of history are needed to train
-a model, and 2 years or more give better seasonality. Files can be up to 50 MB.
+a longer stretch of real history on the far side of a gap is kept. Rows dated after the day of the upload, such as
+planned orders or a mistyped year, are skipped and named in the same way, because those sales cannot have happened
+yet. At least **6 months** of history are needed to train a model, and 2 years or more give better seasonality. Files
+can be up to 50 MB.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its

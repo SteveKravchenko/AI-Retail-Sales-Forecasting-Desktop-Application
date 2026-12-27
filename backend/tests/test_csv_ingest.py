@@ -346,6 +346,40 @@ def _daily_csv(days, typos: dict[int, str]) -> bytes:
     return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
 
 
+def test_rows_dated_after_today_are_skipped_and_named():
+    today = pd.Timestamp.today().normalize()
+    days = pd.date_range(today - pd.Timedelta(days=99), today, freq="D")
+    soon, later = today + pd.Timedelta(days=20), today + pd.DateOffset(years=2)
+    ahead = [soon, soon + pd.Timedelta(days=1), later]
+    data = _daily_csv(days.append(pd.DatetimeIndex(ahead)), {})
+
+    parsed = parse_sales_csv(data)
+    assert parsed.frame["date"].max() == today  # sales dated today are kept
+    assert len(parsed.frame) == len(days)
+    assert parsed.rejected_rows == 3
+    (warning,) = [w for w in parsed.warnings if "in the future" in w]
+    first = len(days) + 2  # the header is line 1
+    assert warning.startswith(f"3 row(s) skipped because they are dated in the future, after today ({today.day} ")
+    assert f"{soon:%Y-%m-%d} (line {first}), " in warning
+    assert f"{later:%Y-%m-%d} (line {first + 2})" in warning
+
+
+def test_a_few_weeks_ahead_is_not_taken_for_sales_in_a_monthly_file():
+    this_month = pd.Timestamp.today().normalize().replace(day=1)
+    months = pd.date_range(end=this_month - pd.DateOffset(months=1), periods=24, freq="MS")
+    months = months.append(pd.DatetimeIndex([this_month + pd.DateOffset(months=2)]))  # a planned order
+    parsed = parse_sales_csv(_daily_csv(months, {}))
+    assert parsed.frame["date"].max() == this_month - pd.DateOffset(months=1)
+    assert parsed.rejected_rows == 1
+    assert [w for w in parsed.warnings if f"{months[-1]:%Y-%m-%d} (line 26)" in w]
+
+
+def test_a_file_dated_only_in_the_future_is_refused():
+    start = pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
+    with pytest.raises(CsvValidationError, match="every row is dated in the future, after today"):
+        parse_sales_csv(_daily_csv(pd.date_range(start, periods=30, freq="D"), {}))
+
+
 DAYS = pd.date_range("2022-01-01", "2024-12-31", freq="D")
 
 

@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import sys
+from datetime import date, timedelta
 
 import pandas as pd
 import pytest
@@ -109,6 +110,24 @@ def test_upload_with_name_and_mapping_override(client):
     body = response.json()
     assert body["name"] == "My data"
     assert body["preprocessing"]["column_mapping_methods"] == {"date": "override", "units": "override"}
+
+
+def test_rows_dated_in_the_future_are_left_out_of_the_dataset(client):
+    today = date.today()
+    days = pd.date_range(today - timedelta(days=240), today - timedelta(days=1), freq="D")
+    rows = [f"{d:%Y-%m-%d},Widget,{100 + d.day % 7}" for d in days]
+    rows.append(f"{today + timedelta(days=70):%Y-%m-%d},Widget,900")  # a planned order
+    response = upload(client, ("Date,Product,Units Sold\n" + "\n".join(rows) + "\n").encode(), "orders.csv")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["date_max"] == f"{days[-1]:%Y-%m-%d}"
+    assert (body["row_count"], body["rejected_rows"]) == (len(days), 1)
+    assert [w for w in body["warnings"] if w.startswith("1 row(s) skipped because they are dated in the future")]
+    next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+    assert body["next_forecast_month"] <= next_month.isoformat()
+
+    model = client.post("/api/v1/models/train", json={"dataset_id": body["id"]}).json()
+    assert model["training_end"] <= today.replace(day=1).isoformat()
 
 
 def test_upload_of_excel_unicode_text(client):
