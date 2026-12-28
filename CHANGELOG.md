@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When the date or units column has the right name but values that cannot be read, the upload says so, names the
+  column and shows a few of the values, instead of asking for a column that is already there to be renamed or for a
+  column mapping the app cannot give. Dates that Excel wrote as numbers, such as `45296`, are recognised as such and the
+  message says to format the column as dates in Excel. A units column written as `3 pcs` is no longer passed over for
+  another number column: with a price column in the file, the prices used to be read as the units sold.
 - Sales files with rows only every few months, such as one row per quarter, half-year or year, are refused at upload.
   Forecasts are made month by month, so the months in between were stored as months with no sales: a quarterly file
   for 2019 to 2024 trained a model that reported 99.96% accuracy and forecast about 3,700 units for January and April

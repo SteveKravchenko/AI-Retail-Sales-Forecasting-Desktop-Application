@@ -273,6 +273,87 @@ def test_missing_required_columns_has_helpful_message():
     assert "date column" in message and "Columns found: Product, Colour" in message
 
 
+def _refusal(data: bytes, preprocessor=None) -> str:
+    with pytest.raises(CsvValidationError) as refused:
+        parse_sales_csv(data, preprocessor)
+    return str(refused.value)
+
+
+def _twelve_months(row) -> bytes:
+    return "".join(row(i, month) + "\n" for i, month in enumerate(pd.date_range("2024-01-01", periods=12, freq="MS")))
+
+
+def test_units_with_text_after_the_number_name_the_column():
+    message = _refusal(
+        b"Date,Product,Units Sold\n" + _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,{i + 3} pcs").encode()
+    )
+    assert message == (
+        "The 'Units Sold' column was found, but too many of its values are not numbers, such as '3 pcs', '4 pcs' and "
+        "'5 pcs'. Keep only the number of units in each cell, for example 12 rather than 12 pcs, and upload the file "
+        "again."
+    )
+
+
+def test_dates_written_as_excel_serial_numbers_name_the_column():
+    # Excel holds 1 January 2024 as 45292 and writes the number when the cell is not shown as a date.
+    message = _refusal(b"Date,Product,Units Sold\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},Mug,{i}").encode())
+    assert message == (
+        "The 'Date' column was found, but too many of its values are not dates, such as '45292', '45323' and '45354'. "
+        "Numbers like these are dates as Excel stores them: format the column as dates in Excel, save the file and "
+        "upload it again."
+    )
+
+
+def test_dates_in_a_format_that_cannot_be_read_name_the_column():
+    message = _refusal(b"Order Date,Units\n" + _twelve_months(lambda i, m: f"the {m:%d} of {m:%B},{i}").encode())
+    assert message.startswith(
+        "The 'Order Date' column was found, but too many of its values are not dates, such as 'the 01 of January', "
+    )
+    assert message.endswith(
+        "Write the dates in a format such as 2024-03-31, 03/31/2024 or 31.03.2024 and upload the file again."
+    )
+
+
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_price_is_not_taken_for_units_written_with_text(with_gpt, hashing_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,{i + 3} pcs,4.99")
+    message = _refusal(f"Date,Product,Units Sold,Price\n{rows}".encode(), hashing_preprocessor if with_gpt else None)
+    assert message.startswith("The 'Units Sold' column was found, but too many of its values are not numbers")
+
+
+def test_both_columns_with_unreadable_values_are_named_without_asking_to_rename_them():
+    message = _refusal(b"Order Date,Qty\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},{i + 2} pcs").encode())
+    assert "The 'Order Date' column was found" in message and "such as '45292'" in message
+    assert "The 'Qty' column was found" in message and "such as '2 pcs'" in message
+    assert "Rename" not in message and "column mapping" not in message
+
+
+def test_a_missing_units_column_next_to_an_unreadable_date_column_is_still_asked_for():
+    message = _refusal(b"Date,Product\n" + _twelve_months(lambda i, m: f"the {m:%d} of {m:%B},Mug").encode())
+    assert message.startswith("The 'Date' column was found, but too many of its values are not dates")
+    assert message.endswith(
+        "Could not find a units sold / quantity column. Columns found: Date, Product. Rename the columns "
+        "(e.g. 'Units Sold') or provide an explicit column mapping."
+    )
+
+
+@pytest.mark.parametrize(
+    "header,row,mapping",
+    [
+        (
+            "Date,Item,Unit,Ordered",
+            lambda i, m: f"{m:%Y-%m-%d},Mug,EA,{i + 3}",
+            {"units": "Ordered"},
+        ),  # unit of measure
+        ("Date,Item,Unit,Ordered", lambda i, m: f"{m:%Y-%m-%d},Mug,CS12,{i + 3}", {"units": "Ordered"}),
+        ("Day,When,Units", lambda i, m: f"{i + 1},{m:%Y-%m-%d},{i + 3}", {"date": "When"}),  # "Day" holds numbers
+    ],
+)
+def test_columns_named_like_a_field_with_other_contents_do_not_stop_the_field_being_found(header, row, mapping):
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode())
+    assert mapping.items() <= parsed.column_mapping.items()
+
+
 def test_override_with_unknown_column_rejected():
     with pytest.raises(CsvValidationError, match="does not exist"):
         parse_sales_csv(b"Date,Units\n2024-01-01,1\n", None, {"units": "Qty"})
@@ -287,7 +368,7 @@ def test_override_with_unknown_column_rejected():
         (b"   \n  ", "empty"),
         (b"Date,Units\n", "no data rows"),
         (b"\x00\x01\x02binary", "binary"),
-        (b"Date,Units\nnot-a-date,abc\nfoo,bar\n", "Could not find"),
+        (b"Date,Units\nnot-a-date,abc\nfoo,bar\n", "The 'Date' column was found, but too many of its values are not"),
     ],
 )
 def test_invalid_files(data, message):

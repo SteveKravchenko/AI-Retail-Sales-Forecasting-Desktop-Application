@@ -895,11 +895,15 @@ def detect_column_mapping(
                     mapping.pop("revenue")
                 break
 
+    # A column named for the units whose values start with a number but cannot be read, such as "3 pcs", is the units
+    # column with text added: no other number column, such as a price, may be taken for the units in its place.
+    spoilt_units = "units" not in mapping and _starts_with_numbers(frame, _named_column(frame, "units", used))
+
     # Pass 2: the language model's semantic match for still-unmapped fields
     if preprocessor is not None:
         remaining = [c for c in columns if c not in used]
         for fld in order:
-            if fld in mapping or not remaining:
+            if fld in mapping or not remaining or (fld == "units" and spoilt_units):
                 continue
             spec = FIELD_SPECS[fld]
             candidates = {c: c for c in remaining if _content_ok(frame, c, spec)}
@@ -922,7 +926,7 @@ def detect_column_mapping(
                 mapping["date"], methods["date"] = col, "content"
                 used.add(col)
                 break
-    if "units" not in mapping:
+    if "units" not in mapping and not spoilt_units:
         numeric_cols = [c for c in columns if c not in used and numeric_parse_rate(frame[c]) >= 0.9]
         if len(numeric_cols) == 1:
             mapping["units"], methods["units"] = numeric_cols[0], "content"
@@ -930,14 +934,108 @@ def detect_column_mapping(
 
     missing = [f for f, spec in FIELD_SPECS.items() if spec.required and f not in mapping]
     if missing:
-        readable = {"date": "a date column", "units": "a units sold / quantity column"}
-        raise CsvValidationError(
-            "Could not find "
-            + " and ".join(readable[m] for m in missing)
-            + f". Columns found: {', '.join(columns)}. Rename the columns (e.g. 'Date', 'Units Sold') "
-            "or provide an explicit column mapping."
-        )
+        raise CsvValidationError(_missing_columns_message(frame, missing, mapping, methods))
     return mapping, methods
+
+
+def _named_column(frame: pd.DataFrame, fld: str, taken: set[str]) -> str | None:
+    """The column whose name best matches *fld*, whatever it holds, among those not in *taken*."""
+    spec = FIELD_SPECS[fld]
+    best, best_score = None, 0.8
+    for column in frame.columns:
+        if column in taken:
+            continue
+        score = _header_score(column, spec)
+        if fld == "units" and normalize_text(column) in AMBIGUOUS_UNITS_HEADERS:
+            score = max(score, 0.8)
+        if score >= best_score and (best is None or score > best_score):
+            best, best_score = column, score
+    return best
+
+
+_STARTS_WITH_NUMBER = re.compile(r"[(+\-]?[$€£¥₹₽]?\s*\d")
+
+
+def _starts_with_numbers(frame: pd.DataFrame, column: str | None) -> bool:
+    """True when most of a column's values start with a number, as "3 pcs" does and a unit code such as "CS12" not."""
+    if column is None:
+        return False
+    sample = frame[column].astype(str).str.strip()
+    sample = sample[sample != ""].head(500)
+    return not sample.empty and bool(sample.str.match(_STARTS_WITH_NUMBER).mean() >= 0.8)
+
+
+def _unreadable_values(series: pd.Series, kind: str, shown: int = 3) -> list[str]:
+    """The first few different values of a date or number column that cannot be read as one."""
+    readable = _is_date if kind == "date" else lambda value: not np.isnan(_parse_number(value))
+    values = series.astype(str).str.strip()
+    found = []
+    for value in values[values != ""].drop_duplicates().head(500):
+        if not readable(value):
+            found.append(value)
+            if len(found) == shown:
+                break
+    return found
+
+
+def _looks_like_excel_dates(values: list[str]) -> bool:
+    """True for whole numbers such as 45296, which is how Excel stores 5 January 2024 in a cell not shown as a date."""
+    return bool(values) and all(value.isdigit() and 20_000 <= int(value) <= 80_000 for value in values)
+
+
+def _unreadable_column_message(frame: pd.DataFrame, fld: str, column: str) -> str:
+    kind = FIELD_SPECS[fld].kind
+    values = _unreadable_values(frame[column], kind)
+    examples = [f"'{value}'" for value in values]
+    such_as = ""
+    if examples:
+        listed = examples[0] if len(examples) == 1 else f"{', '.join(examples[:-1])} and {examples[-1]}"
+        such_as = f", such as {listed}"
+    found = f"The '{column}' column was found, but too many of its values are not {kind}s{such_as}."
+    if kind == "number":
+        return (
+            f"{found} Keep only the number of units in each cell, for example 12 rather than 12 pcs, and upload the "
+            "file again."
+        )
+    if _looks_like_excel_dates(values):
+        return (
+            f"{found} Numbers like these are dates as Excel stores them: format the column as dates in Excel, save the "
+            "file and upload it again."
+        )
+    return (
+        f"{found} Write the dates in a format such as 2024-03-31, 03/31/2024 or 31.03.2024 and upload the file again."
+    )
+
+
+def _missing_columns_message(
+    frame: pd.DataFrame, missing: list[str], mapping: dict[str, str], methods: dict[str, str]
+) -> str:
+    """Explain why the date or units column was not found.
+
+    A column that has the field's name but values that cannot be read is named, with a few of those values, instead of
+    asking for a column that is already there to be renamed. A column taken for another field only by its contents
+    may still be named: a date column written as numbers is otherwise taken for the units.
+    """
+    taken = {column for fld, column in mapping.items() if methods.get(fld) != "content"}
+    parts, not_found = [], []
+    for fld in missing:
+        column = _named_column(frame, fld, taken)
+        if column is None:
+            not_found.append(fld)
+        else:
+            parts.append(_unreadable_column_message(frame, fld, column))
+            taken.add(column)
+    if not_found:
+        readable = {"date": "a date column", "units": "a units sold / quantity column"}
+        names = {"date": "'Date'", "units": "'Units Sold'"}
+        parts.append(
+            "Could not find "
+            + " and ".join(readable[m] for m in not_found)
+            + f". Columns found: {', '.join(frame.columns)}. Rename the columns (e.g. "
+            + ", ".join(names[m] for m in not_found)
+            + ") or provide an explicit column mapping."
+        )
+    return " ".join(parts)
 
 
 # ---------------------------------------------------------------------- main entry
