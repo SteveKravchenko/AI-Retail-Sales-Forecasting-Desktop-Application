@@ -722,7 +722,7 @@
     },
     {
       "id": "T035",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): never read a price, year, week or store number as the units sold",
       "area": "import",
       "priority": 1,
@@ -739,7 +739,8 @@
         "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
     },
     {
       "id": "T036",

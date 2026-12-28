@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A price, year, week, store number or code is no longer read as the units sold. When a file had no column recognised
+  as the units, a column named like `Unit Price` was taken for them because of the word "unit", and otherwise the only
+  column with numbers was, whatever it held: store numbers, years and week numbers were trained on as sales without a
+  warning. Such columns are now passed over, and the message names them when no units column is left. A file with a
+  store number next to an unusually named quantity column, such as `Shipped`, is now read instead of refused.
 - When the date or units column has the right name but values that cannot be read, the upload says so, names the
   column and shows a few of the values, instead of asking for a column that is already there to be renamed or for a
   column mapping the app cannot give. Dates that Excel wrote as numbers, such as `45296`, are recognised as such and the
