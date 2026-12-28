@@ -680,7 +680,7 @@
     },
     {
       "id": "T033",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): say which values cannot be read when the date or units column is found by name",
       "area": "import",
       "priority": 2,
@@ -696,7 +696,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
     },
     {
       "id": "T034",
@@ -718,6 +719,46 @@
       ],
       "dependsOn": [],
       "doneOn": "2026-12-27"
+    },
+    {
+      "id": "T035",
+      "status": "todo",
+      "title": "fix(ingest): never read a price, year, week or store number as the units sold",
+      "area": "import",
+      "priority": 1,
+      "risk": "medium",
+      "why": "When a file has no column the service recognises as units, a column whose name contains 'unit' is taken for the units by its name, and otherwise the only number column is taken by its contents, whatever it holds. Confirmed on 2026-12-27 with GPT switched off: 'Date, Item, Unit Price' is read with the price (4.99) as the units sold; 'Date, Store, Item' with store numbers 101 to 103; 'Order Date, Year, Item' with 2022 and 2023; 'Order Date, Week, Product' with week numbers. The upload gives no warning, and models and forecasts are made from the wrong numbers.",
+      "accept": [
+        "A column whose name says it holds a price, cost, amount, year, quarter, month, week, day, store, ID or code is never taken for the units, by its name or by its contents",
+        "Such a file is refused with a message that lists the columns found and asks for a units column, unless another column is clearly the units",
+        "Files whose units column has an unusual name, such as 'How Many' or 'Ordered', are still read",
+        "Tests cover each confirmed case and the unusual names that must still be read"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T036",
+      "status": "todo",
+      "title": "fix(ingest): keep the GPT column match from taking the only date column for text",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "The language-model pass of column detection gives the notes, product or category field any column it matches by meaning, whatever the column holds, and it runs before the fallback that finds the date column by its contents. Confirmed on 2026-12-27 with the test suite's hashing encoder standing in for GPT-2: 'Quarter, Units' and 'When, How Many, Label', both with ISO dates, are refused with 'Could not find a date column', although both are read correctly with GPT switched off. GPT-2 itself could not be run in the cloud session, so whether it makes the same match is not confirmed; the code allows it.",
+      "accept": [
+        "While the date column is still missing, the only column whose values read as dates is not given to a text field; the same holds for the only number column while the units are missing",
+        "Both example files are read with the hashing encoder as they are with GPT switched off",
+        "The existing semantic-mapping test still maps 'Txn Timestamp', 'Qty Shipped' and 'Remarks'"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
     }
   ]
 }
