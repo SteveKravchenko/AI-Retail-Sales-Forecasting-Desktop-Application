@@ -700,7 +700,7 @@
     },
     {
       "id": "T034",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): do not train on quarterly or yearly files as months with no sales",
       "area": "forecast",
       "priority": 1,
@@ -716,7 +716,8 @@
         "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
     }
   ]
 }

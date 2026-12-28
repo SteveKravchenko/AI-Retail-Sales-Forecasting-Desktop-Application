@@ -138,6 +138,17 @@ def test_upload_names_months_with_no_rows(client):
     assert [w for w in response.json()["warnings"] if "have no rows at all" in w and "no sales: March 2022." in w]
 
 
+def test_upload_of_quarterly_sales_is_refused_and_not_stored(client):
+    quarters = pd.date_range("2019-01-01", periods=24, freq="3MS")
+    rows = "".join(f"{quarter:%Y-%m-%d},{3000 + i}\n" for i, quarter in enumerate(quarters))
+    before = client.get("/api/v1/datasets").json()
+    response = upload(client, f"Date,Units\n{rows}".encode(), "quarterly.csv")
+    assert response.status_code == 422
+    assert response.json()["detail"].startswith("The file holds quarterly sales")
+    assert "Upload monthly, weekly or daily sales instead." in response.json()["detail"]
+    assert client.get("/api/v1/datasets").json() == before
+
+
 def test_upload_of_excel_unicode_text(client):
     # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
     table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")
