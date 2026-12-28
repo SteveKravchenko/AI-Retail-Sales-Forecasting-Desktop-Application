@@ -765,6 +765,34 @@ def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
     )
 
 
+CADENCE_NAMES = {3: "quarterly", 6: "half-yearly", 12: "yearly"}
+
+
+def months_apart(dates: pd.Series) -> int | None:
+    """The cadence of a file whose rows fall only every few months: 3 for one row per quarter, 12 for one per year.
+
+    It is the number of months that divides every distance between two months with rows, so a quarterly file with a
+    quarter missing is still quarterly, while a missing month or a shop closed for part of the year leaves it at 1 and
+    returns ``None``. So does a file with rows in fewer than three months, which is too little to tell a cadence.
+    """
+    months = np.unique((dates.dt.year * 12 + dates.dt.month).to_numpy())
+    if len(months) < 3:
+        return None
+    step = int(np.gcd.reduce(np.diff(months)))
+    return step if step > 1 else None
+
+
+def cadence_error(dates: pd.Series, step: int) -> str:
+    """Refuse a file with rows only every *step* months, whose months in between would be trained on as no sales."""
+    name = CADENCE_NAMES.get(step)
+    holds = f"{name} sales: its rows fall in" if name else "sales for"
+    return (
+        f"The file holds {holds} one month out of every {step}, from {dates.min():%B %Y} to {dates.max():%B %Y}. "
+        "Forecasts are made month by month, so the months in between would be trained on, and forecast, as months in "
+        "which nothing was sold. Upload monthly, weekly or daily sales instead."
+    )
+
+
 def date_parse_rate(series: pd.Series) -> float:
     sample = series.astype(str).str.strip()
     sample = sample[sample != ""].drop_duplicates().head(300)
@@ -1003,6 +1031,8 @@ def parse_sales_csv(
             "mistyped, correct it and upload the file again."
         )
         clean = clean.loc[~stray]
+    if step := months_apart(clean["date"]):
+        raise CsvValidationError(cadence_error(clean["date"], step))
     if empty := empty_months_warning(clean["date"]):
         warnings.append(empty)
 

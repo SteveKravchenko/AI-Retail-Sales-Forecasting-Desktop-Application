@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Sales files with rows only every few months, such as one row per quarter, half-year or year, are refused at upload.
+  Forecasts are made month by month, so the months in between were stored as months with no sales: a quarterly file
+  for 2019 to 2024 trained a model that reported 99.96% accuracy and forecast about 3,700 units for January and April
+  and 0 to 19 units for the months between. The message names the cadence, for example "The file holds quarterly
+  sales", and asks for monthly, weekly or daily sales. Files with a missing month, a closed season or a category sold
+  only in some months are still accepted.
 - A month with no rows at all between the first and the last date of a sales file is named in the upload's warnings.
   It counts as a month with no sales, and nothing said so: a daily file with March 2023 missing showed 0 units for
   March between months of about 5,000, and the model trained on it had a MAPE of 13.9%. The warning lists the months,

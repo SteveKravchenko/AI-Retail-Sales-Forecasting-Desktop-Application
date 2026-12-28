@@ -383,6 +383,12 @@ def test_a_file_dated_only_in_the_future_is_refused():
 DAYS = pd.date_range("2022-01-01", "2024-12-31", freq="D")
 
 
+def _months_in(first: str, last: str, calendar_months: list[int]) -> pd.DatetimeIndex:
+    """The first day of each month from *first* to *last* that falls in one of *calendar_months*."""
+    months = pd.date_range(first, last, freq="MS")
+    return months[months.month.isin(calendar_months)]
+
+
 def test_a_mistyped_year_is_skipped_and_named():
     parsed = parse_sales_csv(_daily_csv(DAYS, {400: "1924-02-05"}))
     assert parsed.frame["date"].min() == pd.Timestamp("2022-01-01")
@@ -410,13 +416,18 @@ def test_several_mistyped_years_are_skipped():
     [
         pd.date_range("2005-01-01", "2024-12-01", freq="MS"),  # twenty years without a break
         pd.date_range("2005-01-01", "2009-12-01", freq="MS").append(pd.date_range("2012-01-01", periods=60, freq="MS")),
-        pd.date_range("2005-01-01", "2024-12-01", freq="3MS"),  # quarterly
+        _months_in("2005-01-01", "2024-12-01", [6, 7, 8]),  # summers only
     ],
 )
 def test_long_genuine_histories_are_kept(months):
     parsed = parse_sales_csv(_sales_csv(months.strftime("%Y-%m-%d")))
     assert list(parsed.frame["date"]) == list(months)
     assert not [w for w in parsed.warnings if "far from" in w]
+
+
+# A garden centre that sells from March to October and Christmas trees in December: closed in November, January and
+# February, so its months without sales are real and come in stretches, but they are not a cadence.
+GARDEN_CENTRE = _months_in("2020-03-01", "2024-12-01", [3, 4, 5, 6, 7, 8, 9, 10, 12])
 
 
 def _empty_months_warning(parsed):
@@ -445,11 +456,10 @@ def test_several_months_with_no_rows_are_named_as_stretches():
     assert "no sales: November 2022 to January 2023 and June 2023. " in warning
     assert "if nothing was sold in those months" in warning
 
-    quarterly = parse_sales_csv(_sales_csv(pd.date_range("2022-01-01", "2024-10-01", freq="3MS").strftime("%Y-%m-%d")))
-    warning = _empty_months_warning(quarterly)
-    assert warning.startswith("22 month(s) between")
-    assert "February to March 2022, May to June 2022, " in warning
-    assert "February to March 2023 and 6 more. " in warning
+    warning = _empty_months_warning(parse_sales_csv(_sales_csv(GARDEN_CENTRE.strftime("%Y-%m-%d"))))
+    assert warning.startswith("13 month(s) between")
+    assert "no sales: November 2020, January to February 2021, November 2021, " in warning
+    assert "November 2022 and 4 more. " in warning
 
 
 def test_months_without_sales_in_one_category_only_do_not_warn():
@@ -457,6 +467,68 @@ def test_months_without_sales_in_one_category_only_do_not_warn():
     rows += [f"{d:%Y-%m-%d},Tinsel,Christmas,5" for d in DAYS if d.month == 12]  # sold in December only
     parsed = parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
     assert _empty_months_warning(parsed) is None
+
+
+QUARTERS = pd.date_range("2019-01-01", "2024-10-01", freq="3MS")
+ENDS_OF_QUARTERS = pd.date_range("2019-04-01", "2025-01-01", freq="3MS") - pd.Timedelta(days=1)
+
+
+def test_a_file_with_one_row_per_quarter_is_refused():
+    with pytest.raises(CsvValidationError) as refused:
+        parse_sales_csv(_sales_csv(QUARTERS.strftime("%Y-%m-%d")))
+    assert str(refused.value) == (
+        "The file holds quarterly sales: its rows fall in one month out of every 3, from January 2019 to October 2024. "
+        "Forecasts are made month by month, so the months in between would be trained on, and forecast, as months in "
+        "which nothing was sold. Upload monthly, weekly or daily sales instead."
+    )
+
+
+@pytest.mark.parametrize(
+    "dates,style,named",
+    [
+        (ENDS_OF_QUARTERS, "%m/%d/%Y", "quarterly sales"),  # dated on the last day of each quarter
+        (QUARTERS.delete(9), "%Y-%m-%d", "quarterly sales"),  # a quarter missing is still a quarterly file
+        (pd.date_range("2016-01-01", "2024-07-01", freq="6MS"), "%Y-%m-%d", "half-yearly sales"),
+        (pd.date_range("2016-01-01", periods=9, freq="12MS") - pd.Timedelta(days=1), "%Y-%m-%d", "yearly sales"),
+        (pd.date_range("2022-01-01", "2024-11-01", freq="2MS"), "%b %Y", "sales for one month out of every 2"),
+    ],
+)
+def test_files_with_rows_only_every_few_months_are_refused(dates, style, named):
+    with pytest.raises(CsvValidationError, match="Upload monthly, weekly or daily sales instead") as refused:
+        parse_sales_csv(_sales_csv(dates.strftime(style)))
+    assert f"The file holds {named}" in str(refused.value)
+
+
+def test_a_quarterly_file_by_product_and_category_is_refused():
+    rows = [
+        f"{quarter:%Y-%m-%d},{product},{category},{units}"
+        for quarter in QUARTERS
+        for product, category, units in (("Bread", "Grocery", 900), ("Milk", "Dairy", 700), ("Soap", "Home", 300))
+    ]
+    with pytest.raises(CsvValidationError, match="quarterly sales"):
+        parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        MONTHS.delete(5),  # one month missing
+        MONTHS[:6].append(MONTHS[18:]),  # a year without sales in the middle
+        GARDEN_CENTRE,  # closed for a few months every year
+        pd.DatetimeIndex(["2024-01-01", "2024-04-01"]),  # two dates are too few to tell a cadence
+    ],
+)
+def test_files_with_gaps_that_are_not_a_cadence_are_accepted(dates):
+    parsed = parse_sales_csv(_sales_csv(dates.strftime("%Y-%m-%d")))
+    assert list(parsed.frame["date"]) == list(dates)
+
+
+def test_a_category_sold_once_a_quarter_in_a_monthly_file_is_accepted():
+    rows = [f"{month:%Y-%m-%d},Bread,Grocery,{900 + i}" for i, month in enumerate(MONTHS)]
+    rows += [f"{quarter:%Y-%m-%d},Garden furniture,Outdoor,40" for quarter in MONTHS[::3]]
+    parsed = parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
+    assert parsed.rejected_rows == 0
+    assert set(parsed.frame["category"]) == {"Grocery", "Outdoor"}
 
 
 def test_duplicate_and_blank_headers_are_made_unique():
