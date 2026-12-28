@@ -354,6 +354,57 @@ def test_columns_named_like_a_field_with_other_contents_do_not_stop_the_field_be
     assert mapping.items() <= parsed.column_mapping.items()
 
 
+@pytest.mark.parametrize(
+    "header,row,not_taken",
+    [
+        ("Date,Item,Unit Price", lambda i, m: f"{m:%Y-%m-%d},Mug,4.99", "'Unit Price' was"),
+        ("Date,Item,UnitPrice", lambda i, m: f"{m:%Y-%m-%d},Mug,4.99", "'UnitPrice' was"),
+        ("Date,Store,Item", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug", "'Store' was"),
+        ("Order Date,Year,Item", lambda i, m: f"{m:%Y-%m-%d},{m.year},Mug", "'Year' was"),
+        ("Order Date,Week,Product", lambda i, m: f"{m:%Y-%m-%d},{m.isocalendar()[1]},Mug", "'Week' was"),
+        ("Date,Item,Sales Week", lambda i, m: f"{m:%Y-%m-%d},Mug,{m.isocalendar()[1]}", "'Sales Week' was"),
+        ("Date,Store ID,Unit Cost", lambda i, m: f"{m:%Y-%m-%d},{7 + i % 2},2.50", "'Store ID' and 'Unit Cost' were"),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_price_year_week_or_store_number_is_never_read_as_the_units(
+    header, row, not_taken, with_gpt, hashing_preprocessor
+):
+    message = _refusal(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert message.startswith(
+        f"Could not find a units sold / quantity column. Columns found: {header.replace(',', ', ')}."
+    )
+    if not with_gpt:  # the language-model pass may give such a column to the revenue, and then it is not listed
+        assert f"{not_taken} not taken for the units sold, because" in message
+
+
+def test_columns_already_explained_are_not_listed_as_passed_over_for_the_units():
+    # The serial-number dates are named for the date field and the amount is the revenue: neither is listed again.
+    message = _refusal(
+        b"Date,Amount,Store\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},{9 + i},{101 + i % 3}").encode()
+    )
+    assert message.startswith("The 'Date' column was found, but too many of its values are not dates")
+    assert " 'Store' was not taken for the units sold, because its name says it holds something else. " in message
+    assert "'Date' was not" not in message and "'Amount' was not" not in message
+
+
+@pytest.mark.parametrize(
+    "header,row,units",
+    [
+        ("Date,Store,Item,Shipped", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "Shipped"),
+        ("Date,Item,Qty,Unit Price", lambda i, m: f"{m:%Y-%m-%d},Mug,{40 + i},4.99", "Qty"),
+        ("Month,Week Qty", lambda i, m: f"{m:%Y-%m-%d},{40 + i}", "Week Qty"),
+        ("Date,Item,Store Sales", lambda i, m: f"{m:%Y-%m-%d},Mug,{40 + i}", "Store Sales"),
+        ("When,How Many,Label", lambda i, m: f"{m:%Y-%m-%d},{40 + i},a", "How Many"),
+        ("Date,Item,Unit,Ordered", lambda i, m: f"{m:%Y-%m-%d},Mug,EA,{40 + i}", "Ordered"),
+    ],
+)
+def test_units_columns_with_unusual_names_are_still_read(header, row, units):
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode())
+    assert parsed.column_mapping["units"] == units
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
 def test_override_with_unknown_column_rejected():
     with pytest.raises(CsvValidationError, match="does not exist"):
         parse_sales_csv(b"Date,Units\n2024-01-01,1\n", None, {"units": "Qty"})

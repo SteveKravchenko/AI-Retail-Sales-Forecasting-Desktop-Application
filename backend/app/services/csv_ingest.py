@@ -193,6 +193,17 @@ FIELD_SPECS: dict[str, FieldSpec] = {
 # "sales" alone is ambiguous: it is used for units when no explicit units column exists.
 AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales")
 
+# Words in a column's name that say it holds something other than the units sold, such as "Unit Price" or "Store".
+# A price or cost is never the units. The others are, when the name also says it is a quantity, as "Week Qty" does, or
+# ends in "sales", as "Store Sales" does ("Sales Week" holds week numbers).
+_MONEY_WORDS = {"price", "prices", "cost", "costs", "amount", "amounts"}
+_NOT_UNITS_WORDS = {
+    *("date", "dates", "day", "days", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
+    *("year", "years", "yr", "store", "stores", "shop", "shops", "branch", "branches"),
+    *("id", "ids", "code", "codes", "sku", "skus", "upc", "ean", "gtin", "barcode", "barcodes", "plu"),
+}
+_QUANTITY_WORDS = {"units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"}
+
 DATE_FORMATS = (
     "%Y-%m-%d",
     "%Y/%m/%d",
@@ -869,7 +880,7 @@ def detect_column_mapping(
             continue
         spec = FIELD_SPECS[fld]
         scored = sorted(
-            ((col, _header_score(col, spec)) for col in columns if col not in used),
+            ((col, _header_score(col, spec)) for col in columns if col not in used and _may_be(fld, col)),
             key=lambda item: -item[1],
         )
         for col, score in scored:
@@ -906,7 +917,7 @@ def detect_column_mapping(
             if fld in mapping or not remaining or (fld == "units" and spoilt_units):
                 continue
             spec = FIELD_SPECS[fld]
-            candidates = {c: c for c in remaining if _content_ok(frame, c, spec)}
+            candidates = {c: c for c in remaining if _may_be(fld, c) and _content_ok(frame, c, spec)}
             if not candidates:
                 continue
             best_col, best_sim = None, -1.0
@@ -927,7 +938,9 @@ def detect_column_mapping(
                 used.add(col)
                 break
     if "units" not in mapping and not spoilt_units:
-        numeric_cols = [c for c in columns if c not in used and numeric_parse_rate(frame[c]) >= 0.9]
+        numeric_cols = [
+            c for c in columns if c not in used and _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.9
+        ]
         if len(numeric_cols) == 1:
             mapping["units"], methods["units"] = numeric_cols[0], "content"
             used.add(numeric_cols[0])
@@ -938,12 +951,31 @@ def detect_column_mapping(
     return mapping, methods
 
 
+def _name_words(column: str) -> list[str]:
+    """The words of a column's name, with "UnitPrice" read as "Unit Price"."""
+    return normalize_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", column)).split()
+
+
+def _may_be(fld: str, column: str) -> bool:
+    """False for a column whose name says it is not the units sold, such as "Unit Price", "Store" or "Week".
+
+    Such a column holds numbers, so it would otherwise be taken for the units by its contents, or by the "unit" in its
+    name, and a model would be trained on prices, store numbers or week numbers.
+    """
+    if fld != "units":
+        return True
+    names = _name_words(column)
+    words = set(names)
+    quantity = bool(words & _QUANTITY_WORDS) or names[-1:] == ["sales"]
+    return not (words & _MONEY_WORDS or (words & _NOT_UNITS_WORDS and not quantity))
+
+
 def _named_column(frame: pd.DataFrame, fld: str, taken: set[str]) -> str | None:
     """The column whose name best matches *fld*, whatever it holds, among those not in *taken*."""
     spec = FIELD_SPECS[fld]
     best, best_score = None, 0.8
     for column in frame.columns:
-        if column in taken:
+        if column in taken or not _may_be(fld, column):
             continue
         score = _header_score(column, spec)
         if fld == "units" and normalize_text(column) in AMBIGUOUS_UNITS_HEADERS:
@@ -1017,7 +1049,7 @@ def _missing_columns_message(
     may still be named: a date column written as numbers is otherwise taken for the units.
     """
     taken = {column for fld, column in mapping.items() if methods.get(fld) != "content"}
-    parts, not_found = [], []
+    parts, not_found, named = [], [], set()
     for fld in missing:
         column = _named_column(frame, fld, taken)
         if column is None:
@@ -1025,13 +1057,30 @@ def _missing_columns_message(
         else:
             parts.append(_unreadable_column_message(frame, fld, column))
             taken.add(column)
+            named.add(column)
     if not_found:
         readable = {"date": "a date column", "units": "a units sold / quantity column"}
         names = {"date": "'Date'", "units": "'Units Sold'"}
+        passed_over = ""
+        # The date, the revenue and a column named above are accounted for; a column given to a text field is not.
+        explained = {column for fld, column in mapping.items() if FIELD_SPECS[fld].kind != "text"} | named
+        if "units" in not_found:
+            others = [
+                f"'{c}'"
+                for c in frame.columns
+                if c not in explained and not _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.8
+            ]
+            if others:
+                listed = others[0] if len(others) == 1 else f"{', '.join(others[:-1])} and {others[-1]}"
+                one = len(others) == 1
+                passed_over = (
+                    f" {listed} {'was' if one else 'were'} not taken for the units sold, because "
+                    f"{'its name says it holds' if one else 'their names say they hold'} something else."
+                )
         parts.append(
             "Could not find "
             + " and ".join(readable[m] for m in not_found)
-            + f". Columns found: {', '.join(frame.columns)}. Rename the columns (e.g. "
+            + f". Columns found: {', '.join(frame.columns)}.{passed_over} Rename the columns (e.g. "
             + ", ".join(names[m] for m in not_found)
             + ") or provide an explicit column mapping."
         )
