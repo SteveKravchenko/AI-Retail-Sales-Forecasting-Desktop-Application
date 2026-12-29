@@ -764,7 +764,7 @@
     },
     {
       "id": "T037",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): stop GPT column detection taking a store, week or region column for the category",
       "area": "import",
       "priority": 2,
@@ -778,6 +778,28 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
+    },
+    {
+      "id": "T038",
+      "status": "todo",
+      "title": "fix(ingest): let GPT-2 column matching answer that a header is none of the fields",
+      "area": "import",
+      "priority": 2,
+      "risk": "medium",
+      "why": "LlmPreprocessor.best_match returns whichever field description is closest to a header, with no minimum similarity or margin, so every column left after the name match is offered to some field; the chat-API GPT path already has a 'none' answer, GPT-2 has not. T037 leaves out headers named only for a store, period or supplier, but other everyday columns are still taken: confirmed on 2026-12-28 with the test suite's hashing encoder, 'Size', 'Currency', 'Customer Type' and 'Promotion Type' in 'Date, Item, <column>, Units' become the category (one model trained per size or currency) and 'Status' becomes the notes. GPT-2's own similarities could not be measured in the cloud session (huggingface.co is blocked there), so the threshold has to be set where GPT-2 can be loaded, such as the CI job that sets RSF_TEST_GPT2_MODEL.",
+      "accept": [
+        "With GPT-2, a header far from every field description, such as 'Size', 'Currency', 'Customer Type', 'Payment Method' or 'Status', is not mapped to any field, and a test using the gpt2_preprocessor fixture shows it",
+        "With GPT-2, 'Qty Shipped', 'Txn Day', 'Remarks' and 'Net Takings' are still mapped to the units, date, notes and revenue",
+        "The threshold is explained in docs/architecture.md, and nothing changes with GPT switched off or with the chat-API GPT"
+      ],
+      "files": [
+        "backend/app/services/llm_preprocessor.py",
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/architecture.md"
       ],
       "dependsOn": []
     }

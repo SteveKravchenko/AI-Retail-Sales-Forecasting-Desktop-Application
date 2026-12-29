@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
+  is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
+  `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
+  per week number and listed as a category on the Train Model page. A column named only for the store, place, period
+  or supplier, such as `Store`, `StoreID`, `Week No` or `Supplier Name`, is now left out, as it is with GPT off.
+  Headers that also say what they hold, such as `Store Category` or `Week Qty`, are read as before.
 - A date or units column with an unusual name, such as `When`, `Quarter` or `Shipped`, is read the same with GPT
   column detection on as with it off. GPT matches a header by its meaning, whatever the column holds, and it could give
   the only column of dates, or the only column that can be the units, to the category, product or notes, so a file

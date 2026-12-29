@@ -204,6 +204,18 @@ _NOT_UNITS_WORDS = {
 }
 _QUANTITY_WORDS = {"units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"}
 
+# Words in a column's name that say where, when or with whom a sale was made, such as "Store", "Week No" or "Supplier
+# Name": no field the app reads. The language model gives every header to the field whose description is closest, so
+# it would read store or week numbers as the category, and one model would be trained per store or per week.
+_ELSEWHERE_WORDS = {
+    *("store", "stores", "shop", "shops", "branch", "branches", "outlet", "outlets", "location", "locations"),
+    *("region", "regions", "territory", "territories", "country", "countries", "city", "cities"),
+    *("day", "days", "weekday", "weekdays", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
+    *("year", "years", "yr", "fiscal"),
+    *("supplier", "suppliers", "vendor", "vendors", "customer", "customers", "client", "clients"),
+}
+_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key"}
+
 DATE_FORMATS = (
     "%Y-%m-%d",
     "%Y/%m/%d",
@@ -914,7 +926,7 @@ def detect_column_mapping(
 
     # Pass 2: the language model's semantic match for still-unmapped fields
     if preprocessor is not None:
-        remaining = [c for c in columns if c not in used]
+        remaining = [c for c in columns if c not in used and not _names_elsewhere(c)]
         for fld in order:
             if fld in mapping or not remaining or (fld == "units" and spoilt_units):
                 continue
@@ -1008,6 +1020,16 @@ def _may_be(fld: str, column: str) -> bool:
     words = set(names)
     quantity = bool(words & _QUANTITY_WORDS) or names[-1:] == ["sales"]
     return not (words & _MONEY_WORDS or (words & _NOT_UNITS_WORDS and not quantity))
+
+
+def _names_elsewhere(column: str) -> bool:
+    """True for a column named only for the store, period or trading partner, such as "Store", "StoreID" or "Week No".
+
+    The language-model pass leaves such a column out. A name that also says what it holds, such as "Store Category" or
+    "Week Qty", is not one, and the dictionary match before that pass is not affected.
+    """
+    words = set(_name_words(column))
+    return bool(words & _ELSEWHERE_WORDS) and words <= _ELSEWHERE_WORDS | _LABEL_WORDS
 
 
 def _named_column(frame: pd.DataFrame, fld: str, taken: set[str]) -> str | None:
