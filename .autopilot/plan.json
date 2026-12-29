@@ -458,7 +458,7 @@
     },
     {
       "id": "T023",
-      "status": "todo",
+      "status": "done",
       "title": "test(backend): skip the MySQL auto-create test when the user may not create databases",
       "area": "tests",
       "priority": 3,
@@ -471,7 +471,8 @@
       "files": [
         "backend/tests/test_database.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
     },
     {
       "id": "T024",
@@ -784,7 +785,7 @@
     },
     {
       "id": "T038",
-      "status": "todo",
+      "status": "blocked",
       "title": "fix(ingest): let GPT-2 column matching answer that a header is none of the fields",
       "area": "import",
       "priority": 2,
@@ -800,6 +801,45 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py",
         "docs/architecture.md"
+      ],
+      "dependsOn": [],
+      "note": "Left for the owner on 2026-12-28: the threshold has to be set from GPT-2's own similarities, and the scheduled cloud run cannot load GPT-2 (huggingface.co is blocked) or read the CI job logs. Set it back to todo for a run that can load GPT-2, for example on a PC with the model downloaded."
+    },
+    {
+      "id": "T039",
+      "status": "todo",
+      "title": "fix(ingest): read dotted day-first dates that carry a time, such as 01.02.2024 00:00",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "DATE_FORMATS has %d.%m.%Y but no form of it with a time, so a German or Swiss ERP export written as '01.02.2023 00:00:00' falls back to the 'mixed' parser, which reads it month first. Confirmed on 2026-12-28: a monthly file from January 2023 to December 2024 in that form is read as 1 to 12 January 2023 and 1 to 12 January 2024, with only the warning that 11 months have no rows, so a model would be trained on two months of data with a gap. The same file without the times, and the slash and dash forms with a time, are read correctly. Dates with dots are never written month first.",
+      "accept": [
+        "A monthly file with dates like '01.02.2023 00:00:00' or '01.02.2023 00:00' is read as 1 February 2023 and so on, with no warning about months without rows",
+        "Daily files in those forms are read as before",
+        "Tests cover both forms for a monthly and a daily file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T040",
+      "status": "todo",
+      "title": "fix(ingest): accept dates with a time zone instead of failing the upload",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "Web shops and payment systems export ISO timestamps with a zone, such as '2024-01-05T10:00:00Z' or '2024-01-05T10:00:00+01:00'. The date parser keeps the zone, and the next step compares the dates with today's date, which has none, so parse_sales_csv raises TypeError ('Invalid comparison between dtype=datetime64[us, UTC] and Timestamp') and the upload fails with an internal error instead of being read. Confirmed on 2026-12-28 with a daily file of 2024 in each of the two forms.",
+      "accept": [
+        "Files with 'Z' or '+01:00' timestamps are read, each sale on the calendar day written in the file, not moved to another day by converting the zone",
+        "A file that mixes zones or mixes zoned and plain dates is read or refused with a message, never with an internal error",
+        "Tests cover both forms and a mixed file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
       ],
       "dependsOn": []
     }
