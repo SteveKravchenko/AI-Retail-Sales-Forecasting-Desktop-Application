@@ -405,6 +405,30 @@ def test_units_columns_with_unusual_names_are_still_read(header, row, units):
     assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
 
 
+@pytest.mark.parametrize(
+    "header,row,mapping",
+    [
+        ("Quarter,Units", lambda i, m: f"{m:%Y-%m-%d},{40 + i}", {"date": "Quarter", "units": "Units"}),
+        ("When,How Many,Label", lambda i, m: f"{m:%Y-%m-%d},{40 + i},a", {"date": "When", "units": "How Many"}),
+        ("Day,When,Units", lambda i, m: f"{i + 1},{m:%Y-%m-%d},{40 + i}", {"date": "When", "units": "Units"}),
+        (
+            "Date,Store,Item,Shipped",
+            lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}",
+            {"date": "Date", "units": "Shipped"},
+        ),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_the_language_model_does_not_give_the_only_date_or_units_column_to_a_text_field(
+    header, row, mapping, with_gpt, hashing_preprocessor
+):
+    # The language-model pass matches headers by meaning, whatever the column holds, and "Quarter", "When" or "Shipped"
+    # may sound like a category: the only column that can be the date or the units must be left for them.
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert mapping.items() <= parsed.column_mapping.items()
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
 def test_override_with_unknown_column_rejected():
     with pytest.raises(CsvValidationError, match="does not exist"):
         parse_sales_csv(b"Date,Units\n2024-01-01,1\n", None, {"units": "Qty"})

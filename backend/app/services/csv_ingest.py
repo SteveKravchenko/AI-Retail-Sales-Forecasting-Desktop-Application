@@ -25,7 +25,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 import numpy as np
 import pandas as pd
@@ -910,6 +910,8 @@ def detect_column_mapping(
     # column with text added: no other number column, such as a price, may be taken for the units in its place.
     spoilt_units = "units" not in mapping and _starts_with_numbers(frame, _named_column(frame, "units", used))
 
+    fallback = _ContentFallback(frame)
+
     # Pass 2: the language model's semantic match for still-unmapped fields
     if preprocessor is not None:
         remaining = [c for c in columns if c not in used]
@@ -917,7 +919,8 @@ def detect_column_mapping(
             if fld in mapping or not remaining or (fld == "units" and spoilt_units):
                 continue
             spec = FIELD_SPECS[fld]
-            candidates = {c: c for c in remaining if _may_be(fld, c) and _content_ok(frame, c, spec)}
+            kept = fallback.kept_for_required(used, mapping, spoilt_units) if spec.kind == "text" else set()
+            candidates = {c: c for c in remaining if c not in kept and _may_be(fld, c) and _content_ok(frame, c, spec)}
             if not candidates:
                 continue
             best_col, best_sim = None, -1.0
@@ -932,15 +935,12 @@ def detect_column_mapping(
 
     # Pass 3: content-based fallback for required fields
     if "date" not in mapping:
-        for col in columns:
-            if col not in used and date_parse_rate(frame[col]) >= 0.9 and numeric_parse_rate(frame[col]) < 0.5:
-                mapping["date"], methods["date"] = col, "content"
-                used.add(col)
-                break
+        date_cols = fallback.dates(used)
+        if date_cols:
+            mapping["date"], methods["date"] = date_cols[0], "content"
+            used.add(date_cols[0])
     if "units" not in mapping and not spoilt_units:
-        numeric_cols = [
-            c for c in columns if c not in used and _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.9
-        ]
+        numeric_cols = fallback.units(used)
         if len(numeric_cols) == 1:
             mapping["units"], methods["units"] = numeric_cols[0], "content"
             used.add(numeric_cols[0])
@@ -949,6 +949,46 @@ def detect_column_mapping(
     if missing:
         raise CsvValidationError(_missing_columns_message(frame, missing, mapping, methods))
     return mapping, methods
+
+
+class _ContentFallback:
+    """The columns the content fallback may read as the date or the units, worked out once for a file."""
+
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self._frame = frame
+
+    @cached_property
+    def _date_like(self) -> list[str]:
+        frame = self._frame
+        return [c for c in frame.columns if date_parse_rate(frame[c]) >= 0.9 and numeric_parse_rate(frame[c]) < 0.5]
+
+    @cached_property
+    def _units_like(self) -> list[str]:
+        frame = self._frame
+        return [c for c in frame.columns if _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.9]
+
+    def dates(self, taken: set[str]) -> list[str]:
+        """The columns not in *taken* that hold dates, not numbers."""
+        return [c for c in self._date_like if c not in taken]
+
+    def units(self, taken: set[str]) -> list[str]:
+        """The columns not in *taken* that hold numbers and whose name does not say they are something else."""
+        return [c for c in self._units_like if c not in taken]
+
+    def kept_for_required(self, used: set[str], mapping: dict[str, str], spoilt_units: bool) -> set[str]:
+        """The columns a text field may not take from the language-model pass while the date or units is still missing.
+
+        The language model matches a header by its meaning, whatever the column holds, so "Quarter", "When" or
+        "Shipped" can be taken for the category. When such a column is the only one left that the content fallback
+        could read as the date, or as the units, it is kept for them: otherwise the file is refused for a missing date
+        or units column that it has.
+        """
+        kept: set[str] = set()
+        if "date" not in mapping and len(dates := self.dates(used)) == 1:
+            kept.update(dates)
+        if "units" not in mapping and not spoilt_units and len(units := self.units(used)) == 1:
+            kept.update(units)
+        return kept
 
 
 def _name_words(column: str) -> list[str]:
