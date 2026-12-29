@@ -56,7 +56,8 @@ Column names do not have to match exactly: the service recognises common names, 
 headers by meaning. It also checks the contents of each column, so a column named "Day" full of numbers is not mistaken
 for dates. A column whose name says it holds a price, cost, date, week, year, store or code, such as `Unit Price`,
 `Store` or `Week`, is never read as the units sold, even when it is the only column with numbers; `Week Qty` or
-`Store Sales` still are.
+`Store Sales` still are. The GPT model also leaves out a column named only for the store, region, period or
+supplier, such as `Store`, `Week No` or `Supplier Name`, instead of reading it as the category, product or notes.
 
 | Field | Required | Recognised names (examples) |
 |---|---|---|

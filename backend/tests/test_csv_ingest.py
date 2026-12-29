@@ -429,6 +429,41 @@ def test_the_language_model_does_not_give_the_only_date_or_units_column_to_a_tex
     assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
 
 
+@pytest.mark.parametrize(
+    "header,row,left_out",
+    [
+        ("Date,Store,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "Store"),
+        ("Date,StoreID,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "StoreID"),
+        ("Date,Branch,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},North,Mug,{40 + i}", "Branch"),
+        ("Date,Region,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},North,Mug,{40 + i}", "Region"),
+        ("Date,Week,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{m.isocalendar()[1]},Mug,{40 + i}", "Week"),
+        ("Date,Weekday,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{m:%a},Mug,{40 + i}", "Weekday"),
+        ("Order Date,Year,Product,Units", lambda i, m: f"{m:%Y-%m-%d},{m.year},Mug,{40 + i}", "Year"),
+        ("Date,Supplier Name,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},Acme,Mug,{40 + i}", "Supplier Name"),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_store_week_or_supplier_column_is_not_read_as_a_field(header, row, left_out, with_gpt, hashing_preprocessor):
+    # The language model gives every header to the field it is closest to, and a store or week number read as the
+    # category would train one model per store or per week.
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert left_out not in parsed.column_mapping.values()
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
+@pytest.mark.parametrize("header", ["Dept", "Product Group", "Division", "Store Category"])
+def test_category_headers_are_still_read_with_gpt(header, hashing_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,Kitchen,{40 + i}")
+    parsed = parse_sales_csv(f"Date,Item,{header},Units\n{rows}".encode(), hashing_preprocessor)
+    assert parsed.column_mapping["category"] == header
+
+
+def test_gpt2_leaves_store_and_week_columns_out(gpt2_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},{m.isocalendar()[1]},Mug,{40 + i}")
+    parsed = parse_sales_csv(f"Date,Store,Week,Item,Units\n{rows}".encode(), gpt2_preprocessor)
+    assert parsed.column_mapping == {"date": "Date", "units": "Units", "product": "Item"}
+
+
 def test_override_with_unknown_column_rejected():
     with pytest.raises(CsvValidationError, match="does not exist"):
         parse_sales_csv(b"Date,Units\n2024-01-01,1\n", None, {"units": "Qty"})
