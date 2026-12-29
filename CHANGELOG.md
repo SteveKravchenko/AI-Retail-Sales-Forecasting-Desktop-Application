@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A date or units column with an unusual name, such as `When`, `Quarter` or `Shipped`, is read the same with GPT
+  column detection on as with it off. GPT matches a header by its meaning, whatever the column holds, and it could give
+  the only column of dates, or the only column that can be the units, to the category, product or notes, so a file
+  that read correctly without GPT was refused with "Could not find a date column". While the date or units is still
+  missing, the last column that can be it is now kept for it.
 - A price, year, week, store number or code is no longer read as the units sold. When a file had no column recognised
   as the units, a column named like `Unit Price` was taken for them because of the word "unit", and otherwise the only
   column with numbers was, whatever it held: store numbers, years and week numbers were trained on as sales without a

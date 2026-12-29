@@ -744,7 +744,7 @@
     },
     {
       "id": "T036",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): keep the GPT column match from taking the only date column for text",
       "area": "import",
       "priority": 2,
@@ -754,6 +754,26 @@
         "While the date column is still missing, the only column whose values read as dates is not given to a text field; the same holds for the only number column while the units are missing",
         "Both example files are read with the hashing encoder as they are with GPT switched off",
         "The existing semantic-mapping test still maps 'Txn Timestamp', 'Qty Shipped' and 'Remarks'"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
+    },
+    {
+      "id": "T037",
+      "status": "todo",
+      "title": "fix(ingest): stop GPT column detection taking a store, week or region column for the category",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "The language-model pass gives every column left over after the name match to the field whose description is closest, because best_match has no 'none of these' answer and no minimum similarity. Confirmed on 2026-12-28 with the test suite's hashing encoder standing in for GPT-2: in 'Date, Store, Item, Units', 'Date, Week, Item, Units', 'Date, Branch, Item, Qty', 'Date, Region, Item, Qty' and 'Date, Supplier, Item, Qty' the extra column becomes the category, so one model is trained per store number or per week number and the Train Model page lists them as categories. With GPT switched off these columns are left out, as they should be. GPT-2 itself could not be run in the cloud session, so its exact matches are not confirmed; the code lets any closest match through.",
+      "accept": [
+        "With the hashing encoder, a store, branch, region, week, year or supplier column in a file that also has a date, a product and the units is not given to the category, product or notes",
+        "Headers that mean the category, such as 'Dept', 'Product Group' or 'Division', are still mapped to it, and 'Txn Timestamp', 'Qty Shipped' and 'Remarks' are still mapped as before",
+        "Nothing changes with GPT switched off"
       ],
       "files": [
         "backend/app/services/csv_ingest.py",

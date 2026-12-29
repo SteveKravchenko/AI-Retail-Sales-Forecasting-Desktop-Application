@@ -111,7 +111,8 @@ dominated by a few dimensions, so they are standardised against a reference corp
 similarity is used. The embeddings drive three steps:
 
 1. **Column mapping.** Headers with no dictionary match (for example "Qty Shipped" or "Txn Day") are compared with
-   descriptions of the canonical fields.
+   descriptions of the canonical fields. While the date or units is still missing, the only column left that the
+   content fallback could read as it is not given to a text field such as the category.
 2. **Category normalisation.** Labels are first grouped by a normalised key (case, punctuation, "&" vs "and",
    plurals). Then abbreviations, typos and semantic near-duplicates ("Electronics", "ELEC.", "electronic") are
    merged using GPT-2 similarity and character overlap. Each group is shown under its most frequent spelling.
