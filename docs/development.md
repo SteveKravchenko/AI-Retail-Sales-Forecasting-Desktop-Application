@@ -56,7 +56,8 @@ pytest -q
 ```
 
 One MySQL test also creates and drops the `retail_forecast_autocreate` database to check automatic database
-creation. Grant the user rights on it, or that test is skipped.
+creation. Grant the user rights on it, for example `GRANT ALL ON retail_forecast_autocreate.* TO 'rsf'@'localhost';`
+as a MySQL administrator, or that test is skipped with the reason.
 
 The GPT preprocessor and its chat client are tested against a scripted fake server, so no GPT server or key is
 needed. Three `gpt_live` tests also put real notes, categories and column headers to a real GPT model when one is

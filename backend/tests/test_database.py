@@ -69,9 +69,16 @@ def test_mysql_database_is_created_automatically():
             pytest.skip(f"MySQL user may not create databases: {exc}")
         raise
     finally:
-        with admin.connect() as conn:
-            conn.execute(text("DROP DATABASE IF EXISTS retail_forecast_autocreate"))
-        admin.dispose()
+        try:
+            with admin.connect() as conn:
+                conn.execute(text("DROP DATABASE IF EXISTS retail_forecast_autocreate"))
+        except OperationalError as exc:
+            # Refused for the same missing rights as above: the test made nothing to drop, and raising here would
+            # replace the skip with the same error.
+            if "1044" not in str(exc) and "1045" not in str(exc):
+                raise
+        finally:
+            admin.dispose()
 
 
 def test_connection_lost_between_requests_is_reported_and_recovers(tmp_path, monkeypatch):
