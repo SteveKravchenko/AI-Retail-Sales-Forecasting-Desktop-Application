@@ -249,6 +249,52 @@ def test_dotted_dates_with_a_time_say_the_numbers_use_a_decimal_comma(style):
     assert parsed.warnings == []
 
 
+# Web shops and payment systems export ISO timestamps with a time zone. Each sale stays on the day written in the file:
+# 23:30 at -05:00 converted to UTC would be the next day.
+ZONED_STAMPS = [
+    "{:%Y-%m-%d}T10:00:00Z",
+    "{:%Y-%m-%d}T10:00:00+01:00",
+    "{:%Y-%m-%d}T23:30:00-05:00",
+    "{:%Y-%m-%d} 10:00:00 +0100",
+    "{:%Y-%m-%d}T10:00:00.250Z",
+    "{:%Y-%m-%d} 10:00 UTC",
+]
+DAYS_2024 = pd.date_range("2024-01-01", "2024-12-31", freq="D")
+
+
+@pytest.mark.parametrize("stamp", ZONED_STAMPS)
+def test_dates_with_a_time_zone_keep_the_day_written(stamp):
+    parsed = parse_sales_csv(_sales_csv([stamp.format(day) for day in DAYS_2024]))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        lambda i, day: "+02:00" if 4 <= day.month <= 10 else "+01:00",  # a year in Germany: CET and CEST
+        lambda i, day: "Z" if i % 2 else "",  # zoned and plain dates in one file
+    ],
+    ids=["summer and winter time", "zoned and plain"],
+)
+def test_a_file_that_mixes_time_zones_keeps_the_days_written(zone):
+    stamps = [f"{day:%Y-%m-%d}T10:00:00{zone(i, day)}" for i, day in enumerate(DAYS_2024)]
+    parsed = parse_sales_csv(_sales_csv(stamps))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+def test_compact_iso_dates_with_mixed_zones_are_read_without_the_zone():
+    # No separators, so the zone is left to the free-form parser, which cannot hold +01:00 and +02:00 in one column.
+    parsed, fmt = parse_dates(pd.Series(["20240105T100000+0100", "20240706T233000+0200", "20240707T100000Z"]))
+    assert fmt == "mixed"
+    assert parsed.tolist() == [
+        pd.Timestamp("2024-01-05 10:00"),
+        pd.Timestamp("2024-07-06 23:30"),
+        pd.Timestamp("2024-07-07 10:00"),
+    ]
+
+
 def test_month_only_dates():
     series = pd.Series(["Jan 2024", "Feb 2024", "Mar 2024"])
     parsed, fmt = parse_dates(series)

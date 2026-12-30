@@ -827,7 +827,7 @@
     },
     {
       "id": "T040",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): accept dates with a time zone instead of failing the upload",
       "area": "import",
       "priority": 1,
@@ -842,7 +842,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
     },
     {
       "id": "T041",

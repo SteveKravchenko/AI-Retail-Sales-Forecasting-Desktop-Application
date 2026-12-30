@@ -149,6 +149,20 @@ def test_upload_of_quarterly_sales_is_refused_and_not_stored(client):
     assert client.get("/api/v1/datasets").json() == before
 
 
+def test_upload_of_web_shop_timestamps_with_a_time_zone(client):
+    # A European shop's export over a year carries +01:00 in winter and +02:00 in summer. It used to fail with an
+    # internal error.
+    days = pd.date_range("2024-01-01", "2024-12-31", freq="D")
+    rows = "".join(
+        f"{d:%Y-%m-%d}T21:15:00{'+02:00' if 4 <= d.month <= 10 else '+01:00'},{5 + d.day % 3}\n" for d in days
+    )
+    response = upload(client, f"Order Date,Units\n{rows}".encode(), "shop.csv")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["date_min"], body["date_max"]) == ("2024-01-01", "2024-12-31")
+    assert (body["row_count"], body["rejected_rows"]) == (len(days), 0)
+
+
 def test_upload_of_excel_unicode_text(client):
     # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
     table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")
