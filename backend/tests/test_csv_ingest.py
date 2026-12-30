@@ -205,14 +205,42 @@ MONTHS = pd.date_range("2023-01-01", periods=24, freq="MS")
 
 # German and Swiss ERP exports write dotted dates with a time, such as 01.02.2023 00:00:00. Dots are never month first.
 DOTTED_WITH_TIME = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"]
+# Day-first dates with a time as spreadsheets, tills and databases write them. Sales are counted by day, so the time
+# is set aside and the date read like the same date without one.
+DAY_FIRST_WITH_TIME = [
+    *DOTTED_WITH_TIME,
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M:%S.000",  # SQL Server
+    "%d/%m/%Y %I:%M:%S %p",
+    "%d/%m/%y %H:%M",  # Excel in the UK
+    "%d-%m-%Y %H:%M",
+    "%d-%m-%Y %H:%M:%S",
+    "%d-%m-%Y %I:%M %p",
+    "%d.%m.%y",
+    "%d.%m.%y %H:%M",
+]
+
+
+def _date_part(style: str) -> str:
+    """The format the date of *style* is read with: the time after it is set aside."""
+    return style.split(" ")[0]
 
 
 @pytest.mark.parametrize(
-    "style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d/%m/%Y %H:%M", *DOTTED_WITH_TIME]
+    "style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d-%m-%y", *DAY_FIRST_WITH_TIME]
 )
 def test_monthly_file_keeps_every_month_in_either_day_order(style):
     parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
-    assert parsed.date_format == style
+    assert parsed.date_format == _date_part(style)
+    assert list(parsed.frame["date"]) == list(MONTHS)
+    assert not [w for w in parsed.warnings if "have no rows at all" in w]
+
+
+@pytest.mark.parametrize("style", ["%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%y %I:%M %p"])
+def test_us_dates_with_a_time_are_still_read_month_first(style):
+    parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
+    assert parsed.date_format == _date_part(style)
     assert list(parsed.frame["date"]) == list(MONTHS)
 
 
@@ -230,11 +258,24 @@ def test_dates_that_fit_both_day_orders_are_explained():
     assert [w for w in month_first.warnings if "month/day/year" in w and "02/03/2024 is 3 February 2024" in w]
 
 
-@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d.%m.%Y", *DOTTED_WITH_TIME])
+def test_dates_with_a_time_that_fit_both_day_orders_are_explained_as_written():
+    parsed = parse_sales_csv(_sales_csv(["02/03/2024 10:00:00", "02/04/2024 10:00:00", "02/05/2024 10:00:00"]))
+    assert parsed.date_format == "%m/%d/%Y"
+    assert [w for w in parsed.warnings if "month/day/year" in w and "02/03/2024 10:00:00 is 3 February 2024" in w]
+
+
+def test_a_column_with_and_without_times_is_read_with_one_date_format():
+    stamps = [f"{month:%d/%m/%Y}" + (" 09:30" if i % 2 else "") for i, month in enumerate(MONTHS)]
+    parsed = parse_sales_csv(_sales_csv(stamps))
+    assert parsed.date_format == "%d/%m/%Y"
+    assert list(parsed.frame["date"]) == list(MONTHS)
+
+
+@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d.%m.%Y", *DAY_FIRST_WITH_TIME])
 def test_daily_file_is_read_without_a_date_warning(style):
     days = pd.date_range("2024-01-01", periods=90, freq="D")
     parsed = parse_sales_csv(_sales_csv(days.strftime(style)))
-    assert parsed.date_format == style
+    assert parsed.date_format == _date_part(style)
     assert list(parsed.frame["date"]) == list(days)
     assert parsed.warnings == []
 

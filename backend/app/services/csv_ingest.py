@@ -224,16 +224,11 @@ DATE_FORMATS = (
     "%d-%m-%Y",
     "%m-%d-%Y",
     "%d.%m.%Y",
-    # German and Swiss ERP exports add a time. Without these the dates fell to the free-form parser, which reads
-    # 01.02.2023 as 2 January. Dotted dates are never written month first, so there is no %m.%d.%Y form.
-    "%d.%m.%Y %H:%M:%S",
-    "%d.%m.%Y %H:%M",
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%dT%H:%M:%S",
-    "%m/%d/%Y %H:%M",
-    "%d/%m/%Y %H:%M",
     "%m/%d/%y",
     "%d/%m/%y",
+    "%d-%m-%y",
+    "%m-%d-%y",
+    "%d.%m.%y",
     "%Y%m%d",
     "%Y-%m",
     "%Y/%m",
@@ -599,8 +594,8 @@ def parse_numbers(series: pd.Series, decimal: str = ".") -> pd.Series:
 
 
 # Formats whose usual writers put a decimal point (US month-first) or a decimal comma (German day.month.year).
-_DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%Y %H:%M", "%m/%d/%y", "%b %d, %Y", "%B %d, %Y"}
-_DECIMAL_COMMA_DATES = {"%d.%m.%Y", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"}
+_DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%y", "%m-%d-%y", "%b %d, %Y", "%B %d, %Y"}
+_DECIMAL_COMMA_DATES = {"%d.%m.%Y", "%d.%m.%y"}
 
 
 def _marks_shown(series: pd.Series) -> tuple[set[str], str | None]:
@@ -691,8 +686,10 @@ def _settle_day_order(sample: pd.Series, fmt: str) -> str:
 
 def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     """Explain how dates were read when the file could also be read with day and month swapped."""
-    values = _without_time_zone(series.astype(str).str.strip())
-    sample = values[values != ""].drop_duplicates()
+    written = series.astype(str).str.strip()
+    dates = _date_part(written)
+    first = (dates != "") & ~dates.duplicated()
+    sample, shown = dates[first], written[first]
     readings = _readings(sample, fmt)
     if readings is None:
         return None
@@ -702,25 +699,29 @@ def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     order = "day/month/year" if fmt.index("%d") < fmt.index("%m") else "month/day/year"
     return (
         f"The dates fit both day/month/year and month/day/year. They were read as {order}, so "
-        f"{sample.iloc[position]} is {example.day} {example:%B %Y}. If that is wrong, save the dates as "
+        f"{shown.iloc[position]} is {example.day} {example:%B %Y}. If that is wrong, save the dates as "
         "YYYY-MM-DD and upload the file again."
     )
 
 
-# A time zone written after the time, as web shops and payment systems export them: 2024-01-05T10:00:00Z, +01:00,
-# +0100, UTC or GMT+1. The zone is dropped and the time kept, so each sale stays on the day written in the file.
-# Converting it would move evening sales to another day, and a year of European times mixes +01:00 and +02:00,
-# which pandas cannot hold in one column.
-_ZONE_AFTER_TIME = re.compile(
-    r"(\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]m)?)\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?)$",
+# A time of day after the date, such as 10:00, 10:00:00.000 or 10:00 PM, and any time zone after it, as web shops
+# and payment systems write them: Z, UTC, GMT+1, +01:00 or +0100. Sales are counted by day, as for a workbook, so the
+# time is set aside before the date's format is chosen. Every date style is then read with or without a time, and
+# day-first dates with one are settled like the same dates without it instead of falling to the free-form parser,
+# which reads them month first. The zone is not converted, so each sale stays on the day written in the file:
+# converting would move evening sales to another day, and a year of European times mixes +01:00 and +02:00, which
+# pandas cannot hold in one column.
+_TIME_AFTER_DATE = re.compile(
+    r"(?:\s+|(?<=\d)T)\d{1,2}:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]\.?m\.?)?"
+    r"(?:\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?))?$",
     re.IGNORECASE,
 )
 
 
-def _without_time_zone(values: pd.Series) -> pd.Series:
-    """The values with any time zone after the time removed, worked out once for each distinct value."""
+def _date_part(values: pd.Series) -> pd.Series:
+    """The values without the time of day after the date, worked out once for each distinct value."""
     distinct = pd.Series(values.unique(), dtype=object)
-    stripped = distinct.str.replace(_ZONE_AFTER_TIME, r"\1", regex=True)
+    stripped = distinct.str.replace(_TIME_AFTER_DATE, "", regex=True)
     if stripped.equals(distinct):
         return values
     return values.map(dict(zip(distinct, stripped, strict=True)))
@@ -745,7 +746,7 @@ def _parse_free_form(values: pd.Series) -> pd.Series:
 
 def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
     """Parse a text column to timestamps, choosing the best matching format."""
-    values = _without_time_zone(series.astype(str).str.strip())
+    values = _date_part(series.astype(str).str.strip())
     non_empty = values[values != ""]
     if non_empty.empty:
         return pd.Series(pd.NaT, index=series.index), None
