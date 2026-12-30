@@ -203,7 +203,13 @@ def _sales_csv(dates) -> bytes:
 MONTHS = pd.date_range("2023-01-01", periods=24, freq="MS")
 
 
-@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d/%m/%Y %H:%M"])
+# German and Swiss ERP exports write dotted dates with a time, such as 01.02.2023 00:00:00. Dots are never month first.
+DOTTED_WITH_TIME = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"]
+
+
+@pytest.mark.parametrize(
+    "style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d/%m/%Y %H:%M", *DOTTED_WITH_TIME]
+)
 def test_monthly_file_keeps_every_month_in_either_day_order(style):
     parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
     assert parsed.date_format == style
@@ -224,12 +230,22 @@ def test_dates_that_fit_both_day_orders_are_explained():
     assert [w for w in month_first.warnings if "month/day/year" in w and "02/03/2024 is 3 February 2024" in w]
 
 
-@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d"])
+@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d.%m.%Y", *DOTTED_WITH_TIME])
 def test_daily_file_is_read_without_a_date_warning(style):
     days = pd.date_range("2024-01-01", periods=90, freq="D")
     parsed = parse_sales_csv(_sales_csv(days.strftime(style)))
     assert parsed.date_format == style
     assert list(parsed.frame["date"]) == list(days)
+    assert parsed.warnings == []
+
+
+@pytest.mark.parametrize("style", DOTTED_WITH_TIME)
+def test_dotted_dates_with_a_time_say_the_numbers_use_a_decimal_comma(style):
+    # A tab-delimited file gives no hint, so the German date style settles 1.250 as 1250, as it does without the time.
+    days = pd.date_range("2024-01-01", periods=3, freq="D").strftime(style)
+    data = f"Datum\tMenge\n{days[0]}\t1.250\n{days[1]}\t980\n{days[2]}\t1.020\n".encode()
+    parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge"})
+    assert parsed.frame["units"].tolist() == [1250.0, 980.0, 1020.0]
     assert parsed.warnings == []
 
 
