@@ -847,17 +847,60 @@
     },
     {
       "id": "T041",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read day-first dates with seconds, a 12-hour clock or a two-digit year day first",
       "area": "import",
       "priority": 1,
       "risk": "low",
-      "why": "DATE_FORMATS lists day-first slash dates with hours and minutes, but not with seconds or a 12-hour clock, no dash forms with a time, and no dotted form with a two-digit year. Dates such as '01/02/2023 00:00:00', '01-02-2023 00:00', '01-02-2023 00:00:00', '01/02/2023 12:00:00 AM' and '01.02.23' therefore fall to the 'mixed' parser, which reads them month first. Confirmed on 2026-12-29: a monthly file from January 2023 to December 2024 in any of these forms is read as two months with an 11-month gap, and a daily January to March file puts days in the wrong month without any warning. The month-first US forms with seconds or AM/PM read correctly today, but only because the free-form parser happens to put the month first.",
+      "why": "DATE_FORMATS lists day-first slash dates with hours and minutes, but not with seconds or a 12-hour clock, no dash forms with a time, and no dotted form with a two-digit year. Dates such as '01/02/2023 00:00:00', '01-02-2023 00:00', '01-02-2023 00:00:00', '01/02/2023 12:00:00 AM', '01/02/2023 10:00:00.000' (SQL Server) and '01.02.23' therefore fall to the 'mixed' parser, which reads them month first. Confirmed on 2026-12-29: a monthly file from January 2023 to December 2024 in any of these forms is read as two months with an 11-month gap, and a daily January to March file puts days in the wrong month without any warning. The month-first US forms with seconds or AM/PM read correctly today, but only because the free-form parser happens to put the month first.",
       "accept": [
         "Monthly files dated on the first in each of those forms are read as 24 months, day first, with no warning about months without rows",
         "Daily files in those forms are read with every date correct",
         "US files with seconds or AM/PM, such as '01/31/2024 00:00:00' or '01/31/2024 12:00:00 AM', are still read month first, and files whose dates fit both orders get the same day-order warning as '01/02/2024'",
         "Tests cover each form for a monthly and a daily file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
+    },
+    {
+      "id": "T042",
+      "status": "todo",
+      "title": "feat(ingest): read ISO week labels such as 2024-W05 as the Monday of that week",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Retail systems often report sales by ISO week and write the week as 2024-W05 or 2024W05 instead of a date. Such files are refused today: confirmed on 2026-12-29, a weekly file of 104 weeks from 2023-W01 is refused with \"too many of its values are not dates, such as '2023-W01', '2023-W02' and '2023-W03'\", so the buyer has to rebuild the date column in Excel before the app can use the data. The week label is unambiguous (ISO 8601), so it can be read as the Monday that starts the week, the way a file dated by its Mondays is read now.",
+      "accept": [
+        "A weekly file with weeks written as 2024-W05 or 2024W05 is read, each week on its Monday, and gives the same monthly totals as the same file dated 2024-01-29 and so on",
+        "Week 53 is read in years that have one (2020-W53 is 28 December 2020), and a week that does not exist, such as 2021-W53, is skipped and counted like any other unreadable date",
+        "The user guide lists the form and says that a week counts in the month of its Monday",
+        "Tests cover both forms, week 53, a week that does not exist, and a file that mixes week labels with ordinary dates"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T043",
+      "status": "todo",
+      "title": "fix(ingest): read dates followed by a named time zone such as EST or CET",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Some till and ERP exports name the zone after the time, as in '2024-01-05 10:00:00 EST' or '05.01.2024 10:00 CET'. The free-form parser cannot read such values, so the whole file is refused: confirmed on 2026-12-29, a weekly file dated '2023-01-02 10:00:00 EST' is refused with \"too many of its values are not dates\". Numeric zones and Z, UTC and GMT are already dropped while the time written is kept (T040); a named zone can be dropped the same way, because the day written in the file is kept whatever the zone means, so abbreviations that mean different zones in different countries do not matter.",
+      "accept": [
+        "Files with a two- to five-letter zone name after the time, such as EST, CET, CEST or AEDT, are read on the day and time written",
+        "AM and PM are kept as part of the time, so '01/05/2024 10:00 PM EST' is 22:00 on 5 January 2024",
+        "Text after a date that is not a zone name, such as a store note in the same cell, still makes the value unreadable rather than being cut off",
+        "Tests cover a zone name with and without AM/PM, with dotted and ISO dates, and a value that is not a date"
       ],
       "files": [
         "backend/app/services/csv_ingest.py",

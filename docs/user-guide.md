@@ -77,9 +77,10 @@ The parser accepts:
 - UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
   **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
-- ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`, also with a time such as `31.03.2024 00:00`) and
-  month-only (`Mar 2024`) dates. A time zone after the time, as in `2024-03-31T18:30:00Z` or `+01:00`, is ignored, so
-  each sale is counted on the day written in the file;
+- ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`, `31/03/2024` or `31-03-2024`), two-digit-year
+  (`31.03.24`) and month-only (`Mar 2024`) dates. A time after the date, such as `10:00`, `10:00:00.000` or `10:00 PM`,
+  and a time zone after it, as in `2024-03-31T18:30:00Z` or `+01:00`, are ignored, so each sale counts on the day
+  written in the file;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
 A number such as `1.250` or `1,250` could be 1250 or 1.25, so each number column is read one way throughout. Its other

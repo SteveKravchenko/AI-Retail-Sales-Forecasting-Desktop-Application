@@ -38,13 +38,20 @@ All notable changes to this project are documented here. The format follows
 - Sales files with ISO timestamps that carry a time zone, such as `2024-01-05T10:00:00Z` or
   `2024-01-05T10:00:00+01:00` from a web shop or payment system, are read instead of failing the upload with
   "Internal server error". A European shop's export over a year, with `+01:00` in winter and `+02:00` in summer, and
-  files that mix zoned and plain dates are read too. Each sale stays on the day and time written in the file: the zone
-  is not converted, so an order at 23:30 at `-05:00` is not moved to the next day.
+  files that mix zoned and plain dates are read too. Each sale stays on the day written in the file: the zone is not
+  converted, so an order at 23:30 at `-05:00` is not moved to the next day.
 - Dates written with dots and a time, such as `01.02.2023 00:00:00` or `01.02.2023 00:00` from a German or Swiss ERP
   export, are read day first. They were read month first, so a monthly file from January 2023 to December 2024 became
   1 to 12 January of each year, with only a warning that 11 months had no rows, and a model trained on it saw two
   months of sales. In a daily file a third of the days landed in the wrong month. They now read like `01.02.2023`
   without a time, which also settles numbers such as `1.250` as 1250 in the same file.
+- Day-first dates with a time in the other styles are read day first too: `31/01/2024 00:00:00`,
+  `31/01/2024 10:00:00.000` from SQL Server, `31/01/2024 12:00:00 AM`, `31/01/24 10:00` from Excel in the UK,
+  `31-01-2024 10:00` and `31-01-2024 10:00 PM`, and so are dotted and dashed dates with a two-digit year, such as
+  `31.01.24` and `31-01-24`. They were read month first in the same way as the dotted dates above. The time of day is
+  now set aside before the date's style is chosen, as it already was for Excel workbooks, so every date style reads
+  the same with or without a time, and a column with times on only some rows is read with one date style. US dates
+  with a time, such as `01/31/2024 12:00:00 AM`, are still read month first.
 - A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
   is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
   `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
