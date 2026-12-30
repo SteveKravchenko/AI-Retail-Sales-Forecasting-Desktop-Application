@@ -807,7 +807,7 @@
     },
     {
       "id": "T039",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read dotted day-first dates that carry a time, such as 01.02.2024 00:00",
       "area": "import",
       "priority": 1,
@@ -815,14 +815,15 @@
       "why": "DATE_FORMATS has %d.%m.%Y but no form of it with a time, so a German or Swiss ERP export written as '01.02.2023 00:00:00' falls back to the 'mixed' parser, which reads it month first. Confirmed on 2026-12-28: a monthly file from January 2023 to December 2024 in that form is read as 1 to 12 January 2023 and 1 to 12 January 2024, with only the warning that 11 months have no rows, so a model would be trained on two months of data with a gap. The same file without the times, and the slash and dash forms with a time, are read correctly. Dates with dots are never written month first.",
       "accept": [
         "A monthly file with dates like '01.02.2023 00:00:00' or '01.02.2023 00:00' is read as 1 February 2023 and so on, with no warning about months without rows",
-        "Daily files in those forms are read as before",
+        "Daily files in those forms are read day first too (they were not: in a January to March file, 33 of 90 days landed in the wrong month)",
         "Tests cover both forms for a monthly and a daily file"
       ],
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
     },
     {
       "id": "T040",
@@ -840,6 +841,27 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T041",
+      "status": "todo",
+      "title": "fix(ingest): read day-first dates with seconds, a 12-hour clock or a two-digit year day first",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "DATE_FORMATS lists day-first slash dates with hours and minutes, but not with seconds or a 12-hour clock, no dash forms with a time, and no dotted form with a two-digit year. Dates such as '01/02/2023 00:00:00', '01-02-2023 00:00', '01-02-2023 00:00:00', '01/02/2023 12:00:00 AM' and '01.02.23' therefore fall to the 'mixed' parser, which reads them month first. Confirmed on 2026-12-29: a monthly file from January 2023 to December 2024 in any of these forms is read as two months with an 11-month gap, and a daily January to March file puts days in the wrong month without any warning. The month-first US forms with seconds or AM/PM read correctly today, but only because the free-form parser happens to put the month first.",
+      "accept": [
+        "Monthly files dated on the first in each of those forms are read as 24 months, day first, with no warning about months without rows",
+        "Daily files in those forms are read with every date correct",
+        "US files with seconds or AM/PM, such as '01/31/2024 00:00:00' or '01/31/2024 12:00:00 AM', are still read month first, and files whose dates fit both orders get the same day-order warning as '01/02/2024'",
+        "Tests cover each form for a monthly and a daily file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
       ],
       "dependsOn": []
     }

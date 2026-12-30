@@ -224,6 +224,10 @@ DATE_FORMATS = (
     "%d-%m-%Y",
     "%m-%d-%Y",
     "%d.%m.%Y",
+    # German and Swiss ERP exports add a time. Without these the dates fell to the free-form parser, which reads
+    # 01.02.2023 as 2 January. Dotted dates are never written month first, so there is no %m.%d.%Y form.
+    "%d.%m.%Y %H:%M:%S",
+    "%d.%m.%Y %H:%M",
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%dT%H:%M:%S",
     "%m/%d/%Y %H:%M",
@@ -596,7 +600,7 @@ def parse_numbers(series: pd.Series, decimal: str = ".") -> pd.Series:
 
 # Formats whose usual writers put a decimal point (US month-first) or a decimal comma (German day.month.year).
 _DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%Y %H:%M", "%m/%d/%y", "%b %d, %Y", "%B %d, %Y"}
-_DECIMAL_COMMA_DATES = {"%d.%m.%Y"}
+_DECIMAL_COMMA_DATES = {"%d.%m.%Y", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"}
 
 
 def _marks_shown(series: pd.Series) -> tuple[set[str], str | None]:

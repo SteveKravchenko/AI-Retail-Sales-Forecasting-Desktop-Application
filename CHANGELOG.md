@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Dates written with dots and a time, such as `01.02.2023 00:00:00` or `01.02.2023 00:00` from a German or Swiss ERP
+  export, are read day first. They were read month first, so a monthly file from January 2023 to December 2024 became
+  1 to 12 January of each year, with only a warning that 11 months had no rows, and a model trained on it saw two
+  months of sales. In a daily file a third of the days landed in the wrong month. They now read like `01.02.2023`
+  without a time, which also settles numbers such as `1.250` as 1250 in the same file.
 - A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
   is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
   `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
