@@ -78,7 +78,8 @@ The parser accepts:
   **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`, also with a time such as `31.03.2024 00:00`) and
-  month-only (`Mar 2024`) dates;
+  month-only (`Mar 2024`) dates. A time zone after the time, as in `2024-03-31T18:30:00Z` or `+01:00`, is ignored, so
+  each sale is counted on the day written in the file;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
 A number such as `1.250` or `1,250` could be 1250 or 1.25, so each number column is read one way throughout. Its other

@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Sales files with ISO timestamps that carry a time zone, such as `2024-01-05T10:00:00Z` or
+  `2024-01-05T10:00:00+01:00` from a web shop or payment system, are read instead of failing the upload with
+  "Internal server error". A European shop's export over a year, with `+01:00` in winter and `+02:00` in summer, and
+  files that mix zoned and plain dates are read too. Each sale stays on the day and time written in the file: the zone
+  is not converted, so an order at 23:30 at `-05:00` is not moved to the next day.
 - Dates written with dots and a time, such as `01.02.2023 00:00:00` or `01.02.2023 00:00` from a German or Swiss ERP
   export, are read day first. They were read month first, so a monthly file from January 2023 to December 2024 became
   1 to 12 January of each year, with only a warning that 11 months had no rows, and a model trained on it saw two

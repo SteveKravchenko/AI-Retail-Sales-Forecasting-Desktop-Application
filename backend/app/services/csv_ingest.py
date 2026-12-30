@@ -691,7 +691,7 @@ def _settle_day_order(sample: pd.Series, fmt: str) -> str:
 
 def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     """Explain how dates were read when the file could also be read with day and month swapped."""
-    values = series.astype(str).str.strip()
+    values = _without_time_zone(series.astype(str).str.strip())
     sample = values[values != ""].drop_duplicates()
     readings = _readings(sample, fmt)
     if readings is None:
@@ -707,9 +707,45 @@ def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     )
 
 
+# A time zone written after the time, as web shops and payment systems export them: 2024-01-05T10:00:00Z, +01:00,
+# +0100, UTC or GMT+1. The zone is dropped and the time kept, so each sale stays on the day written in the file.
+# Converting it would move evening sales to another day, and a year of European times mixes +01:00 and +02:00,
+# which pandas cannot hold in one column.
+_ZONE_AFTER_TIME = re.compile(
+    r"(\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]m)?)\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?)$",
+    re.IGNORECASE,
+)
+
+
+def _without_time_zone(values: pd.Series) -> pd.Series:
+    """The values with any time zone after the time removed, worked out once for each distinct value."""
+    distinct = pd.Series(values.unique(), dtype=object)
+    stripped = distinct.str.replace(_ZONE_AFTER_TIME, r"\1", regex=True)
+    if stripped.equals(distinct):
+        return values
+    return values.map(dict(zip(distinct, stripped, strict=True)))
+
+
+def _wall_time(value):
+    """A timestamp, or a column of them, as written: without the time zone the parser kept."""
+    if isinstance(value, pd.Series):
+        return value.dt.tz_localize(None) if isinstance(value.dtype, pd.DatetimeTZDtype) else value
+    return value.tz_localize(None) if value is not pd.NaT and value.tzinfo is not None else value
+
+
+def _parse_free_form(values: pd.Series) -> pd.Series:
+    try:
+        return _wall_time(pd.to_datetime(values, errors="coerce", format="mixed"))
+    except ValueError:
+        # Different time zones in a form the rule above does not know, such as 20240105T100000+0100: pandas cannot
+        # hold them in one column, so each distinct value is read by itself.
+        lookup = {value: _wall_time(pd.to_datetime(value, errors="coerce")) for value in values.unique()}
+        return pd.to_datetime(values.map(lookup))
+
+
 def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
     """Parse a text column to timestamps, choosing the best matching format."""
-    values = series.astype(str).str.strip()
+    values = _without_time_zone(series.astype(str).str.strip())
     non_empty = values[values != ""]
     if non_empty.empty:
         return pd.Series(pd.NaT, index=series.index), None
@@ -725,8 +761,7 @@ def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
         best_fmt = _settle_day_order(sample, best_fmt)
         parsed = pd.to_datetime(values, format=best_fmt, errors="coerce")
         return parsed, best_fmt
-    parsed = pd.to_datetime(values, errors="coerce", format="mixed")
-    return parsed, "mixed"
+    return _parse_free_form(values), "mixed"
 
 
 ISOLATION_GAP_MONTHS = 12  # a year or more without sales separates a stray row from the history
