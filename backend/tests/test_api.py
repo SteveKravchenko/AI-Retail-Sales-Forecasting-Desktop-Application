@@ -128,6 +128,17 @@ def test_upload_names_months_with_no_rows(client):
     assert [w for w in response.json()["warnings"] if "have no rows at all" in w and "no sales: March 2022." in w]
 
 
+def test_upload_of_quarterly_sales_is_refused_and_not_stored(client):
+    quarters = pd.date_range("2019-01-01", periods=24, freq="3MS")
+    rows = "".join(f"{quarter:%Y-%m-%d},{3000 + i}\n" for i, quarter in enumerate(quarters))
+    before = client.get("/api/v1/datasets").json()
+    response = upload(client, f"Date,Units\n{rows}".encode(), "quarterly.csv")
+    assert response.status_code == 422
+    assert response.json()["detail"].startswith("The file holds quarterly sales")
+    assert "Upload monthly, weekly or daily sales instead." in response.json()["detail"]
+    assert client.get("/api/v1/datasets").json() == before
+
+
 def test_upload_of_excel_unicode_text(client):
     # Excel's "Save as Unicode Text" writes a .txt file in UTF-16 with a byte order mark, tabs and Windows line ends.
     table = monthly_csv(24).decode().replace(",", "\t").replace("\n", "\r\n")
@@ -167,6 +178,8 @@ def test_upload_of_an_excel_workbook(client):
     "data,filename,form,status,fragment",
     [
         (b"a,b\n1,2\n", "bad.csv", {}, 422, "Could not find"),
+        (b"Date,Units\n2024-01-01,3 pcs\n2024-02-01,4 pcs\n", "pcs.csv", {}, 422, "such as '3 pcs' and '4 pcs'"),
+        (b"Date,Item,Unit Price\n2024-01-01,Mug,4.99\n", "price.csv", {}, 422, "'Unit Price' was not taken"),
         (b"Date,Units\n2024-01-01,1\n", "data.pdf", {}, 422, "Only .csv, .tsv, .txt or .xlsx"),
         (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "data.xls", {}, 422, "save it as an Excel Workbook (.xlsx)"),
         (b"Date,Units\n2024-01-01,1\n", "d.csv", {"column_mapping": "{oops"}, 422, "JSON object"),

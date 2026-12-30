@@ -48,9 +48,16 @@ The sun/moon icon in the top-right corner switches between the light and dark th
 
 ## Preparing your CSV
 
-Any export with one row per sale or per product per day/week/month works. Column names do not have to match exactly:
-the service recognises common names, and the GPT model matches unusual headers by meaning. It also checks the contents of
-each column, so a column named "Day" full of numbers is not mistaken for dates.
+Any export with one row per sale or per product per day/week/month works. A file with rows only every few months, such
+as one row per quarter, half-year or year, is refused, because forecasts are made month by month and the months in
+between would count as months in which nothing was sold. Export the same sales by month, week or day instead.
+
+Column names do not have to match exactly: the service recognises common names, and the GPT model matches unusual
+headers by meaning. It also checks the contents of each column, so a column named "Day" full of numbers is not mistaken
+for dates. A column whose name says it holds a price, cost, date, week, year, store or code, such as `Unit Price`,
+`Store` or `Week`, is never read as the units sold, even when it is the only column with numbers; `Week Qty` or
+`Store Sales` still are. The GPT model also leaves out a column named only for the store, region, period or
+supplier, such as `Store`, `Week No` or `Supplier Name`, instead of reading it as the category, product or notes.
 
 | Field | Required | Recognised names (examples) |
 |---|---|---|
@@ -284,7 +291,9 @@ where the logs are.
 | Footer shows **Service Offline** | Open Settings → **Restart service**. If it still fails, read `%LOCALAPPDATA%\RetailSalesForecasting\backend\logs\backend-console.log`. |
 | "Port … is in use by another program" | The service URL you entered in Settings names a port that another program holds. Close that program, or enter another port (for example `http://127.0.0.1:8001/`) and click **Restart service**. |
 | Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
-| "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. |
+| "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. A price, store, week or year column is never used as the units; the message names any it passed over. Add the quantity sold to the export. |
+| "The '…' column was found, but too many of its values are not dates" (or numbers) | The column has the right name, but most of its values cannot be read; the message shows a few. Numbers such as `45296` in a date column are dates as Excel stores them: format the column as dates in Excel and save the file again. Quantities must be plain numbers, such as `12` rather than `12 pcs`. |
+| "The file holds quarterly sales" (or half-yearly, yearly) | Every row of the file falls in one month out of every few, so the months in between would be trained on as months with no sales. Export the sales by month, week or day and upload that file. |
 | "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |
 | About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded; the reason follows in brackets, and `backend.log` has the details. Forecasts still work using keyword rules. "GPT switched off" appears only when *Use GPT to read the sales file* is off in Settings. |
 | About shows "GPT-2 until the GPT model … answers" | The chosen GPT server did not answer or refused the request; the reason follows. Start Ollama or LM Studio, or check the API key and the account's credit, then **Restart service**. GPT-2 does the work meanwhile. |

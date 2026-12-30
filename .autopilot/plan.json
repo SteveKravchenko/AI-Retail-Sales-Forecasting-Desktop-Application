@@ -245,7 +245,7 @@
         "backend/sql/schema.mysql.sql"
       ],
       "dependsOn": [],
-      "doneOn": "2026-12-26"
+      "doneOn": "2026-12-29"
     },
     {
       "id": "T013",
@@ -459,7 +459,7 @@
     },
     {
       "id": "T023",
-      "status": "todo",
+      "status": "done",
       "title": "test(backend): skip the MySQL auto-create test when the user may not create databases",
       "area": "tests",
       "priority": 3,
@@ -472,7 +472,8 @@
       "files": [
         "backend/tests/test_database.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
     },
     {
       "id": "T024",
@@ -681,7 +682,7 @@
     },
     {
       "id": "T033",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): say which values cannot be read when the date or units column is found by name",
       "area": "import",
       "priority": 2,
@@ -697,11 +698,12 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
     },
     {
       "id": "T034",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): do not train on quarterly or yearly files as months with no sales",
       "area": "forecast",
       "priority": 1,
@@ -716,6 +718,129 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
+    },
+    {
+      "id": "T035",
+      "status": "done",
+      "title": "fix(ingest): never read a price, year, week or store number as the units sold",
+      "area": "import",
+      "priority": 1,
+      "risk": "medium",
+      "why": "When a file has no column the service recognises as units, a column whose name contains 'unit' is taken for the units by its name, and otherwise the only number column is taken by its contents, whatever it holds. Confirmed on 2026-12-27 with GPT switched off: 'Date, Item, Unit Price' is read with the price (4.99) as the units sold; 'Date, Store, Item' with store numbers 101 to 103; 'Order Date, Year, Item' with 2022 and 2023; 'Order Date, Week, Product' with week numbers. The upload gives no warning, and models and forecasts are made from the wrong numbers.",
+      "accept": [
+        "A column whose name says it holds a price, cost, amount, year, quarter, month, week, day, store, ID or code is never taken for the units, by its name or by its contents",
+        "Such a file is refused with a message that lists the columns found and asks for a units column, unless another column is clearly the units",
+        "Files whose units column has an unusual name, such as 'How Many' or 'Ordered', are still read",
+        "Tests cover each confirmed case and the unusual names that must still be read"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-27"
+    },
+    {
+      "id": "T036",
+      "status": "done",
+      "title": "fix(ingest): keep the GPT column match from taking the only date column for text",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "The language-model pass of column detection gives the notes, product or category field any column it matches by meaning, whatever the column holds, and it runs before the fallback that finds the date column by its contents. Confirmed on 2026-12-27 with the test suite's hashing encoder standing in for GPT-2: 'Quarter, Units' and 'When, How Many, Label', both with ISO dates, are refused with 'Could not find a date column', although both are read correctly with GPT switched off. GPT-2 itself could not be run in the cloud session, so whether it makes the same match is not confirmed; the code allows it.",
+      "accept": [
+        "While the date column is still missing, the only column whose values read as dates is not given to a text field; the same holds for the only number column while the units are missing",
+        "Both example files are read with the hashing encoder as they are with GPT switched off",
+        "The existing semantic-mapping test still maps 'Txn Timestamp', 'Qty Shipped' and 'Remarks'"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
+    },
+    {
+      "id": "T037",
+      "status": "done",
+      "title": "fix(ingest): stop GPT column detection taking a store, week or region column for the category",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "The language-model pass gives every column left over after the name match to the field whose description is closest, because best_match has no 'none of these' answer and no minimum similarity. Confirmed on 2026-12-28 with the test suite's hashing encoder standing in for GPT-2: in 'Date, Store, Item, Units', 'Date, Week, Item, Units', 'Date, Branch, Item, Qty', 'Date, Region, Item, Qty' and 'Date, Supplier, Item, Qty' the extra column becomes the category, so one model is trained per store number or per week number and the Train Model page lists them as categories. With GPT switched off these columns are left out, as they should be. GPT-2 itself could not be run in the cloud session, so its exact matches are not confirmed; the code lets any closest match through.",
+      "accept": [
+        "With the hashing encoder, a store, branch, region, week, year or supplier column in a file that also has a date, a product and the units is not given to the category, product or notes",
+        "Headers that mean the category, such as 'Dept', 'Product Group' or 'Division', are still mapped to it, and 'Txn Timestamp', 'Qty Shipped' and 'Remarks' are still mapped as before",
+        "Nothing changes with GPT switched off"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-28"
+    },
+    {
+      "id": "T038",
+      "status": "blocked",
+      "title": "fix(ingest): let GPT-2 column matching answer that a header is none of the fields",
+      "area": "import",
+      "priority": 2,
+      "risk": "medium",
+      "why": "LlmPreprocessor.best_match returns whichever field description is closest to a header, with no minimum similarity or margin, so every column left after the name match is offered to some field; the chat-API GPT path already has a 'none' answer, GPT-2 has not. T037 leaves out headers named only for a store, period or supplier, but other everyday columns are still taken: confirmed on 2026-12-28 with the test suite's hashing encoder, 'Size', 'Currency', 'Customer Type' and 'Promotion Type' in 'Date, Item, <column>, Units' become the category (one model trained per size or currency) and 'Status' becomes the notes. GPT-2's own similarities could not be measured in the cloud session (huggingface.co is blocked there), so the threshold has to be set where GPT-2 can be loaded, such as the CI job that sets RSF_TEST_GPT2_MODEL.",
+      "accept": [
+        "With GPT-2, a header far from every field description, such as 'Size', 'Currency', 'Customer Type', 'Payment Method' or 'Status', is not mapped to any field, and a test using the gpt2_preprocessor fixture shows it",
+        "With GPT-2, 'Qty Shipped', 'Txn Day', 'Remarks' and 'Net Takings' are still mapped to the units, date, notes and revenue",
+        "The threshold is explained in docs/architecture.md, and nothing changes with GPT switched off or with the chat-API GPT"
+      ],
+      "files": [
+        "backend/app/services/llm_preprocessor.py",
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/architecture.md"
+      ],
+      "dependsOn": [],
+      "note": "Left for the owner on 2026-12-28: the threshold has to be set from GPT-2's own similarities, and the scheduled cloud run cannot load GPT-2 (huggingface.co is blocked) or read the CI job logs. Set it back to todo for a run that can load GPT-2, for example on a PC with the model downloaded."
+    },
+    {
+      "id": "T039",
+      "status": "todo",
+      "title": "fix(ingest): read dotted day-first dates that carry a time, such as 01.02.2024 00:00",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "DATE_FORMATS has %d.%m.%Y but no form of it with a time, so a German or Swiss ERP export written as '01.02.2023 00:00:00' falls back to the 'mixed' parser, which reads it month first. Confirmed on 2026-12-28: a monthly file from January 2023 to December 2024 in that form is read as 1 to 12 January 2023 and 1 to 12 January 2024, with only the warning that 11 months have no rows, so a model would be trained on two months of data with a gap. The same file without the times, and the slash and dash forms with a time, are read correctly. Dates with dots are never written month first.",
+      "accept": [
+        "A monthly file with dates like '01.02.2023 00:00:00' or '01.02.2023 00:00' is read as 1 February 2023 and so on, with no warning about months without rows",
+        "Daily files in those forms are read as before",
+        "Tests cover both forms for a monthly and a daily file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T040",
+      "status": "todo",
+      "title": "fix(ingest): accept dates with a time zone instead of failing the upload",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "Web shops and payment systems export ISO timestamps with a zone, such as '2024-01-05T10:00:00Z' or '2024-01-05T10:00:00+01:00'. The date parser keeps the zone, and the next step compares the dates with today's date, which has none, so parse_sales_csv raises TypeError ('Invalid comparison between dtype=datetime64[us, UTC] and Timestamp') and the upload fails with an internal error instead of being read. Confirmed on 2026-12-28 with a daily file of 2024 in each of the two forms.",
+      "accept": [
+        "Files with 'Z' or '+01:00' timestamps are read, each sale on the calendar day written in the file, not moved to another day by converting the zone",
+        "A file that mixes zones or mixes zoned and plain dates is read or refused with a message, never with an internal error",
+        "Tests cover both forms and a mixed file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py"
       ],
       "dependsOn": []
     }

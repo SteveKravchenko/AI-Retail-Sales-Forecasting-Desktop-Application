@@ -41,6 +41,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
+  is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
+  `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
+  per week number and listed as a category on the Train Model page. A column named only for the store, place, period
+  or supplier, such as `Store`, `StoreID`, `Week No` or `Supplier Name`, is now left out, as it is with GPT off.
+  Headers that also say what they hold, such as `Store Category` or `Week Qty`, are read as before.
+- A date or units column with an unusual name, such as `When`, `Quarter` or `Shipped`, is read the same with GPT
+  column detection on as with it off. GPT matches a header by its meaning, whatever the column holds, and it could give
+  the only column of dates, or the only column that can be the units, to the category, product or notes, so a file
+  that read correctly without GPT was refused with "Could not find a date column". While the date or units is still
+  missing, the last column that can be it is now kept for it.
+- A price, year, week, store number or code is no longer read as the units sold. When a file had no column recognised
+  as the units, a column named like `Unit Price` was taken for them because of the word "unit", and otherwise the only
+  column with numbers was, whatever it held: store numbers, years and week numbers were trained on as sales without a
+  warning. Such columns are now passed over, and the message names them when no units column is left. A file with a
+  store number next to an unusually named quantity column, such as `Shipped`, is now read instead of refused.
+- When the date or units column has the right name but values that cannot be read, the upload says so, names the
+  column and shows a few of the values, instead of asking for a column that is already there to be renamed or for a
+  column mapping the app cannot give. Dates that Excel wrote as numbers, such as `45296`, are recognised as such and the
+  message says to format the column as dates in Excel. A units column written as `3 pcs` is no longer passed over for
+  another number column: with a price column in the file, the prices used to be read as the units sold.
+- Sales files with rows only every few months, such as one row per quarter, half-year or year, are refused at upload.
+  Forecasts are made month by month, so the months in between were stored as months with no sales: a quarterly file
+  for 2019 to 2024 trained a model that reported 99.96% accuracy and forecast about 3,700 units for January and April
+  and 0 to 19 units for the months between. The message names the cadence, for example "The file holds quarterly
+  sales", and asks for monthly, weekly or daily sales. Files with a missing month, a closed season or a category sold
+  only in some months are still accepted.
 - A month with no rows at all between the first and the last date of a sales file is named in the upload's warnings.
   It counts as a month with no sales, and nothing said so: a daily file with March 2023 missing showed 0 units for
   March between months of about 5,000, and the model trained on it had a MAPE of 13.9%. The warning lists the months,

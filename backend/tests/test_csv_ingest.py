@@ -273,6 +273,197 @@ def test_missing_required_columns_has_helpful_message():
     assert "date column" in message and "Columns found: Product, Colour" in message
 
 
+def _refusal(data: bytes, preprocessor=None) -> str:
+    with pytest.raises(CsvValidationError) as refused:
+        parse_sales_csv(data, preprocessor)
+    return str(refused.value)
+
+
+def _twelve_months(row) -> bytes:
+    return "".join(row(i, month) + "\n" for i, month in enumerate(pd.date_range("2024-01-01", periods=12, freq="MS")))
+
+
+def test_units_with_text_after_the_number_name_the_column():
+    message = _refusal(
+        b"Date,Product,Units Sold\n" + _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,{i + 3} pcs").encode()
+    )
+    assert message == (
+        "The 'Units Sold' column was found, but too many of its values are not numbers, such as '3 pcs', '4 pcs' and "
+        "'5 pcs'. Keep only the number of units in each cell, for example 12 rather than 12 pcs, and upload the file "
+        "again."
+    )
+
+
+def test_dates_written_as_excel_serial_numbers_name_the_column():
+    # Excel holds 1 January 2024 as 45292 and writes the number when the cell is not shown as a date.
+    message = _refusal(b"Date,Product,Units Sold\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},Mug,{i}").encode())
+    assert message == (
+        "The 'Date' column was found, but too many of its values are not dates, such as '45292', '45323' and '45354'. "
+        "Numbers like these are dates as Excel stores them: format the column as dates in Excel, save the file and "
+        "upload it again."
+    )
+
+
+def test_dates_in_a_format_that_cannot_be_read_name_the_column():
+    message = _refusal(b"Order Date,Units\n" + _twelve_months(lambda i, m: f"the {m:%d} of {m:%B},{i}").encode())
+    assert message.startswith(
+        "The 'Order Date' column was found, but too many of its values are not dates, such as 'the 01 of January', "
+    )
+    assert message.endswith(
+        "Write the dates in a format such as 2024-03-31, 03/31/2024 or 31.03.2024 and upload the file again."
+    )
+
+
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_price_is_not_taken_for_units_written_with_text(with_gpt, hashing_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,{i + 3} pcs,4.99")
+    message = _refusal(f"Date,Product,Units Sold,Price\n{rows}".encode(), hashing_preprocessor if with_gpt else None)
+    assert message.startswith("The 'Units Sold' column was found, but too many of its values are not numbers")
+
+
+def test_both_columns_with_unreadable_values_are_named_without_asking_to_rename_them():
+    message = _refusal(b"Order Date,Qty\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},{i + 2} pcs").encode())
+    assert "The 'Order Date' column was found" in message and "such as '45292'" in message
+    assert "The 'Qty' column was found" in message and "such as '2 pcs'" in message
+    assert "Rename" not in message and "column mapping" not in message
+
+
+def test_a_missing_units_column_next_to_an_unreadable_date_column_is_still_asked_for():
+    message = _refusal(b"Date,Product\n" + _twelve_months(lambda i, m: f"the {m:%d} of {m:%B},Mug").encode())
+    assert message.startswith("The 'Date' column was found, but too many of its values are not dates")
+    assert message.endswith(
+        "Could not find a units sold / quantity column. Columns found: Date, Product. Rename the columns "
+        "(e.g. 'Units Sold') or provide an explicit column mapping."
+    )
+
+
+@pytest.mark.parametrize(
+    "header,row,mapping",
+    [
+        (
+            "Date,Item,Unit,Ordered",
+            lambda i, m: f"{m:%Y-%m-%d},Mug,EA,{i + 3}",
+            {"units": "Ordered"},
+        ),  # unit of measure
+        ("Date,Item,Unit,Ordered", lambda i, m: f"{m:%Y-%m-%d},Mug,CS12,{i + 3}", {"units": "Ordered"}),
+        ("Day,When,Units", lambda i, m: f"{i + 1},{m:%Y-%m-%d},{i + 3}", {"date": "When"}),  # "Day" holds numbers
+    ],
+)
+def test_columns_named_like_a_field_with_other_contents_do_not_stop_the_field_being_found(header, row, mapping):
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode())
+    assert mapping.items() <= parsed.column_mapping.items()
+
+
+@pytest.mark.parametrize(
+    "header,row,not_taken",
+    [
+        ("Date,Item,Unit Price", lambda i, m: f"{m:%Y-%m-%d},Mug,4.99", "'Unit Price' was"),
+        ("Date,Item,UnitPrice", lambda i, m: f"{m:%Y-%m-%d},Mug,4.99", "'UnitPrice' was"),
+        ("Date,Store,Item", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug", "'Store' was"),
+        ("Order Date,Year,Item", lambda i, m: f"{m:%Y-%m-%d},{m.year},Mug", "'Year' was"),
+        ("Order Date,Week,Product", lambda i, m: f"{m:%Y-%m-%d},{m.isocalendar()[1]},Mug", "'Week' was"),
+        ("Date,Item,Sales Week", lambda i, m: f"{m:%Y-%m-%d},Mug,{m.isocalendar()[1]}", "'Sales Week' was"),
+        ("Date,Store ID,Unit Cost", lambda i, m: f"{m:%Y-%m-%d},{7 + i % 2},2.50", "'Store ID' and 'Unit Cost' were"),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_price_year_week_or_store_number_is_never_read_as_the_units(
+    header, row, not_taken, with_gpt, hashing_preprocessor
+):
+    message = _refusal(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert message.startswith(
+        f"Could not find a units sold / quantity column. Columns found: {header.replace(',', ', ')}."
+    )
+    if not with_gpt:  # the language-model pass may give such a column to the revenue, and then it is not listed
+        assert f"{not_taken} not taken for the units sold, because" in message
+
+
+def test_columns_already_explained_are_not_listed_as_passed_over_for_the_units():
+    # The serial-number dates are named for the date field and the amount is the revenue: neither is listed again.
+    message = _refusal(
+        b"Date,Amount,Store\n" + _twelve_months(lambda i, m: f"{45292 + 31 * i},{9 + i},{101 + i % 3}").encode()
+    )
+    assert message.startswith("The 'Date' column was found, but too many of its values are not dates")
+    assert " 'Store' was not taken for the units sold, because its name says it holds something else. " in message
+    assert "'Date' was not" not in message and "'Amount' was not" not in message
+
+
+@pytest.mark.parametrize(
+    "header,row,units",
+    [
+        ("Date,Store,Item,Shipped", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "Shipped"),
+        ("Date,Item,Qty,Unit Price", lambda i, m: f"{m:%Y-%m-%d},Mug,{40 + i},4.99", "Qty"),
+        ("Month,Week Qty", lambda i, m: f"{m:%Y-%m-%d},{40 + i}", "Week Qty"),
+        ("Date,Item,Store Sales", lambda i, m: f"{m:%Y-%m-%d},Mug,{40 + i}", "Store Sales"),
+        ("When,How Many,Label", lambda i, m: f"{m:%Y-%m-%d},{40 + i},a", "How Many"),
+        ("Date,Item,Unit,Ordered", lambda i, m: f"{m:%Y-%m-%d},Mug,EA,{40 + i}", "Ordered"),
+    ],
+)
+def test_units_columns_with_unusual_names_are_still_read(header, row, units):
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode())
+    assert parsed.column_mapping["units"] == units
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
+@pytest.mark.parametrize(
+    "header,row,mapping",
+    [
+        ("Quarter,Units", lambda i, m: f"{m:%Y-%m-%d},{40 + i}", {"date": "Quarter", "units": "Units"}),
+        ("When,How Many,Label", lambda i, m: f"{m:%Y-%m-%d},{40 + i},a", {"date": "When", "units": "How Many"}),
+        ("Day,When,Units", lambda i, m: f"{i + 1},{m:%Y-%m-%d},{40 + i}", {"date": "When", "units": "Units"}),
+        (
+            "Date,Store,Item,Shipped",
+            lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}",
+            {"date": "Date", "units": "Shipped"},
+        ),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_the_language_model_does_not_give_the_only_date_or_units_column_to_a_text_field(
+    header, row, mapping, with_gpt, hashing_preprocessor
+):
+    # The language-model pass matches headers by meaning, whatever the column holds, and "Quarter", "When" or "Shipped"
+    # may sound like a category: the only column that can be the date or the units must be left for them.
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert mapping.items() <= parsed.column_mapping.items()
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
+@pytest.mark.parametrize(
+    "header,row,left_out",
+    [
+        ("Date,Store,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "Store"),
+        ("Date,StoreID,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},Mug,{40 + i}", "StoreID"),
+        ("Date,Branch,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},North,Mug,{40 + i}", "Branch"),
+        ("Date,Region,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},North,Mug,{40 + i}", "Region"),
+        ("Date,Week,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{m.isocalendar()[1]},Mug,{40 + i}", "Week"),
+        ("Date,Weekday,Item,Units", lambda i, m: f"{m:%Y-%m-%d},{m:%a},Mug,{40 + i}", "Weekday"),
+        ("Order Date,Year,Product,Units", lambda i, m: f"{m:%Y-%m-%d},{m.year},Mug,{40 + i}", "Year"),
+        ("Date,Supplier Name,Item,Qty", lambda i, m: f"{m:%Y-%m-%d},Acme,Mug,{40 + i}", "Supplier Name"),
+    ],
+)
+@pytest.mark.parametrize("with_gpt", [False, True])
+def test_a_store_week_or_supplier_column_is_not_read_as_a_field(header, row, left_out, with_gpt, hashing_preprocessor):
+    # The language model gives every header to the field it is closest to, and a store or week number read as the
+    # category would train one model per store or per week.
+    parsed = parse_sales_csv(f"{header}\n{_twelve_months(row)}".encode(), hashing_preprocessor if with_gpt else None)
+    assert left_out not in parsed.column_mapping.values()
+    assert parsed.frame["units"].tolist() == [40 + i for i in range(12)]
+
+
+@pytest.mark.parametrize("header", ["Dept", "Product Group", "Division", "Store Category"])
+def test_category_headers_are_still_read_with_gpt(header, hashing_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},Mug,Kitchen,{40 + i}")
+    parsed = parse_sales_csv(f"Date,Item,{header},Units\n{rows}".encode(), hashing_preprocessor)
+    assert parsed.column_mapping["category"] == header
+
+
+def test_gpt2_leaves_store_and_week_columns_out(gpt2_preprocessor):
+    rows = _twelve_months(lambda i, m: f"{m:%Y-%m-%d},{101 + i % 3},{m.isocalendar()[1]},Mug,{40 + i}")
+    parsed = parse_sales_csv(f"Date,Store,Week,Item,Units\n{rows}".encode(), gpt2_preprocessor)
+    assert parsed.column_mapping == {"date": "Date", "units": "Units", "product": "Item"}
+
+
 def test_override_with_unknown_column_rejected():
     with pytest.raises(CsvValidationError, match="does not exist"):
         parse_sales_csv(b"Date,Units\n2024-01-01,1\n", None, {"units": "Qty"})
@@ -287,7 +478,7 @@ def test_override_with_unknown_column_rejected():
         (b"   \n  ", "empty"),
         (b"Date,Units\n", "no data rows"),
         (b"\x00\x01\x02binary", "binary"),
-        (b"Date,Units\nnot-a-date,abc\nfoo,bar\n", "Could not find"),
+        (b"Date,Units\nnot-a-date,abc\nfoo,bar\n", "The 'Date' column was found, but too many of its values are not"),
     ],
 )
 def test_invalid_files(data, message):
@@ -383,6 +574,12 @@ def test_a_file_dated_only_in_the_future_is_refused():
 DAYS = pd.date_range("2022-01-01", "2024-12-31", freq="D")
 
 
+def _months_in(first: str, last: str, calendar_months: list[int]) -> pd.DatetimeIndex:
+    """The first day of each month from *first* to *last* that falls in one of *calendar_months*."""
+    months = pd.date_range(first, last, freq="MS")
+    return months[months.month.isin(calendar_months)]
+
+
 def test_a_mistyped_year_is_skipped_and_named():
     parsed = parse_sales_csv(_daily_csv(DAYS, {400: "1924-02-05"}))
     assert parsed.frame["date"].min() == pd.Timestamp("2022-01-01")
@@ -410,13 +607,18 @@ def test_several_mistyped_years_are_skipped():
     [
         pd.date_range("2005-01-01", "2024-12-01", freq="MS"),  # twenty years without a break
         pd.date_range("2005-01-01", "2009-12-01", freq="MS").append(pd.date_range("2012-01-01", periods=60, freq="MS")),
-        pd.date_range("2005-01-01", "2024-12-01", freq="3MS"),  # quarterly
+        _months_in("2005-01-01", "2024-12-01", [6, 7, 8]),  # summers only
     ],
 )
 def test_long_genuine_histories_are_kept(months):
     parsed = parse_sales_csv(_sales_csv(months.strftime("%Y-%m-%d")))
     assert list(parsed.frame["date"]) == list(months)
     assert not [w for w in parsed.warnings if "far from" in w]
+
+
+# A garden centre that sells from March to October and Christmas trees in December: closed in November, January and
+# February, so its months without sales are real and come in stretches, but they are not a cadence.
+GARDEN_CENTRE = _months_in("2020-03-01", "2024-12-01", [3, 4, 5, 6, 7, 8, 9, 10, 12])
 
 
 def _empty_months_warning(parsed):
@@ -445,11 +647,10 @@ def test_several_months_with_no_rows_are_named_as_stretches():
     assert "no sales: November 2022 to January 2023 and June 2023. " in warning
     assert "if nothing was sold in those months" in warning
 
-    quarterly = parse_sales_csv(_sales_csv(pd.date_range("2022-01-01", "2024-10-01", freq="3MS").strftime("%Y-%m-%d")))
-    warning = _empty_months_warning(quarterly)
-    assert warning.startswith("22 month(s) between")
-    assert "February to March 2022, May to June 2022, " in warning
-    assert "February to March 2023 and 6 more. " in warning
+    warning = _empty_months_warning(parse_sales_csv(_sales_csv(GARDEN_CENTRE.strftime("%Y-%m-%d"))))
+    assert warning.startswith("13 month(s) between")
+    assert "no sales: November 2020, January to February 2021, November 2021, " in warning
+    assert "November 2022 and 4 more. " in warning
 
 
 def test_months_without_sales_in_one_category_only_do_not_warn():
@@ -457,6 +658,68 @@ def test_months_without_sales_in_one_category_only_do_not_warn():
     rows += [f"{d:%Y-%m-%d},Tinsel,Christmas,5" for d in DAYS if d.month == 12]  # sold in December only
     parsed = parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
     assert _empty_months_warning(parsed) is None
+
+
+QUARTERS = pd.date_range("2019-01-01", "2024-10-01", freq="3MS")
+ENDS_OF_QUARTERS = pd.date_range("2019-04-01", "2025-01-01", freq="3MS") - pd.Timedelta(days=1)
+
+
+def test_a_file_with_one_row_per_quarter_is_refused():
+    with pytest.raises(CsvValidationError) as refused:
+        parse_sales_csv(_sales_csv(QUARTERS.strftime("%Y-%m-%d")))
+    assert str(refused.value) == (
+        "The file holds quarterly sales: its rows fall in one month out of every 3, from January 2019 to October 2024. "
+        "Forecasts are made month by month, so the months in between would be trained on, and forecast, as months in "
+        "which nothing was sold. Upload monthly, weekly or daily sales instead."
+    )
+
+
+@pytest.mark.parametrize(
+    "dates,style,named",
+    [
+        (ENDS_OF_QUARTERS, "%m/%d/%Y", "quarterly sales"),  # dated on the last day of each quarter
+        (QUARTERS.delete(9), "%Y-%m-%d", "quarterly sales"),  # a quarter missing is still a quarterly file
+        (pd.date_range("2016-01-01", "2024-07-01", freq="6MS"), "%Y-%m-%d", "half-yearly sales"),
+        (pd.date_range("2016-01-01", periods=9, freq="12MS") - pd.Timedelta(days=1), "%Y-%m-%d", "yearly sales"),
+        (pd.date_range("2022-01-01", "2024-11-01", freq="2MS"), "%b %Y", "sales for one month out of every 2"),
+    ],
+)
+def test_files_with_rows_only_every_few_months_are_refused(dates, style, named):
+    with pytest.raises(CsvValidationError, match="Upload monthly, weekly or daily sales instead") as refused:
+        parse_sales_csv(_sales_csv(dates.strftime(style)))
+    assert f"The file holds {named}" in str(refused.value)
+
+
+def test_a_quarterly_file_by_product_and_category_is_refused():
+    rows = [
+        f"{quarter:%Y-%m-%d},{product},{category},{units}"
+        for quarter in QUARTERS
+        for product, category, units in (("Bread", "Grocery", 900), ("Milk", "Dairy", 700), ("Soap", "Home", 300))
+    ]
+    with pytest.raises(CsvValidationError, match="quarterly sales"):
+        parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        MONTHS.delete(5),  # one month missing
+        MONTHS[:6].append(MONTHS[18:]),  # a year without sales in the middle
+        GARDEN_CENTRE,  # closed for a few months every year
+        pd.DatetimeIndex(["2024-01-01", "2024-04-01"]),  # two dates are too few to tell a cadence
+    ],
+)
+def test_files_with_gaps_that_are_not_a_cadence_are_accepted(dates):
+    parsed = parse_sales_csv(_sales_csv(dates.strftime("%Y-%m-%d")))
+    assert list(parsed.frame["date"]) == list(dates)
+
+
+def test_a_category_sold_once_a_quarter_in_a_monthly_file_is_accepted():
+    rows = [f"{month:%Y-%m-%d},Bread,Grocery,{900 + i}" for i, month in enumerate(MONTHS)]
+    rows += [f"{quarter:%Y-%m-%d},Garden furniture,Outdoor,40" for quarter in MONTHS[::3]]
+    parsed = parse_sales_csv(("Date,Product,Category,Units\n" + "\n".join(rows) + "\n").encode())
+    assert parsed.rejected_rows == 0
+    assert set(parsed.frame["category"]) == {"Grocery", "Outdoor"}
 
 
 def test_duplicate_and_blank_headers_are_made_unique():

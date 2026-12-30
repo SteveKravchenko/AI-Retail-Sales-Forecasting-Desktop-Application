@@ -25,7 +25,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 import numpy as np
 import pandas as pd
@@ -192,6 +192,29 @@ FIELD_SPECS: dict[str, FieldSpec] = {
 
 # "sales" alone is ambiguous: it is used for units when no explicit units column exists.
 AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales")
+
+# Words in a column's name that say it holds something other than the units sold, such as "Unit Price" or "Store".
+# A price or cost is never the units. The others are, when the name also says it is a quantity, as "Week Qty" does, or
+# ends in "sales", as "Store Sales" does ("Sales Week" holds week numbers).
+_MONEY_WORDS = {"price", "prices", "cost", "costs", "amount", "amounts"}
+_NOT_UNITS_WORDS = {
+    *("date", "dates", "day", "days", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
+    *("year", "years", "yr", "store", "stores", "shop", "shops", "branch", "branches"),
+    *("id", "ids", "code", "codes", "sku", "skus", "upc", "ean", "gtin", "barcode", "barcodes", "plu"),
+}
+_QUANTITY_WORDS = {"units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"}
+
+# Words in a column's name that say where, when or with whom a sale was made, such as "Store", "Week No" or "Supplier
+# Name": no field the app reads. The language model gives every header to the field whose description is closest, so
+# it would read store or week numbers as the category, and one model would be trained per store or per week.
+_ELSEWHERE_WORDS = {
+    *("store", "stores", "shop", "shops", "branch", "branches", "outlet", "outlets", "location", "locations"),
+    *("region", "regions", "territory", "territories", "country", "countries", "city", "cities"),
+    *("day", "days", "weekday", "weekdays", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
+    *("year", "years", "yr", "fiscal"),
+    *("supplier", "suppliers", "vendor", "vendors", "customer", "customers", "client", "clients"),
+}
+_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key"}
 
 DATE_FORMATS = (
     "%Y-%m-%d",
@@ -765,6 +788,34 @@ def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
     )
 
 
+CADENCE_NAMES = {3: "quarterly", 6: "half-yearly", 12: "yearly"}
+
+
+def months_apart(dates: pd.Series) -> int | None:
+    """The cadence of a file whose rows fall only every few months: 3 for one row per quarter, 12 for one per year.
+
+    It is the number of months that divides every distance between two months with rows, so a quarterly file with a
+    quarter missing is still quarterly, while a missing month or a shop closed for part of the year leaves it at 1 and
+    returns ``None``. So does a file with rows in fewer than three months, which is too little to tell a cadence.
+    """
+    months = np.unique((dates.dt.year * 12 + dates.dt.month).to_numpy())
+    if len(months) < 3:
+        return None
+    step = int(np.gcd.reduce(np.diff(months)))
+    return step if step > 1 else None
+
+
+def cadence_error(dates: pd.Series, step: int) -> str:
+    """Refuse a file with rows only every *step* months, whose months in between would be trained on as no sales."""
+    name = CADENCE_NAMES.get(step)
+    holds = f"{name} sales: its rows fall in" if name else "sales for"
+    return (
+        f"The file holds {holds} one month out of every {step}, from {dates.min():%B %Y} to {dates.max():%B %Y}. "
+        "Forecasts are made month by month, so the months in between would be trained on, and forecast, as months in "
+        "which nothing was sold. Upload monthly, weekly or daily sales instead."
+    )
+
+
 def date_parse_rate(series: pd.Series) -> float:
     sample = series.astype(str).str.strip()
     sample = sample[sample != ""].drop_duplicates().head(300)
@@ -841,7 +892,7 @@ def detect_column_mapping(
             continue
         spec = FIELD_SPECS[fld]
         scored = sorted(
-            ((col, _header_score(col, spec)) for col in columns if col not in used),
+            ((col, _header_score(col, spec)) for col in columns if col not in used and _may_be(fld, col)),
             key=lambda item: -item[1],
         )
         for col, score in scored:
@@ -867,14 +918,21 @@ def detect_column_mapping(
                     mapping.pop("revenue")
                 break
 
+    # A column named for the units whose values start with a number but cannot be read, such as "3 pcs", is the units
+    # column with text added: no other number column, such as a price, may be taken for the units in its place.
+    spoilt_units = "units" not in mapping and _starts_with_numbers(frame, _named_column(frame, "units", used))
+
+    fallback = _ContentFallback(frame)
+
     # Pass 2: the language model's semantic match for still-unmapped fields
     if preprocessor is not None:
-        remaining = [c for c in columns if c not in used]
+        remaining = [c for c in columns if c not in used and not _names_elsewhere(c)]
         for fld in order:
-            if fld in mapping or not remaining:
+            if fld in mapping or not remaining or (fld == "units" and spoilt_units):
                 continue
             spec = FIELD_SPECS[fld]
-            candidates = {c: c for c in remaining if _content_ok(frame, c, spec)}
+            kept = fallback.kept_for_required(used, mapping, spoilt_units) if spec.kind == "text" else set()
+            candidates = {c: c for c in remaining if c not in kept and _may_be(fld, c) and _content_ok(frame, c, spec)}
             if not candidates:
                 continue
             best_col, best_sim = None, -1.0
@@ -889,27 +947,206 @@ def detect_column_mapping(
 
     # Pass 3: content-based fallback for required fields
     if "date" not in mapping:
-        for col in columns:
-            if col not in used and date_parse_rate(frame[col]) >= 0.9 and numeric_parse_rate(frame[col]) < 0.5:
-                mapping["date"], methods["date"] = col, "content"
-                used.add(col)
-                break
-    if "units" not in mapping:
-        numeric_cols = [c for c in columns if c not in used and numeric_parse_rate(frame[c]) >= 0.9]
+        date_cols = fallback.dates(used)
+        if date_cols:
+            mapping["date"], methods["date"] = date_cols[0], "content"
+            used.add(date_cols[0])
+    if "units" not in mapping and not spoilt_units:
+        numeric_cols = fallback.units(used)
         if len(numeric_cols) == 1:
             mapping["units"], methods["units"] = numeric_cols[0], "content"
             used.add(numeric_cols[0])
 
     missing = [f for f, spec in FIELD_SPECS.items() if spec.required and f not in mapping]
     if missing:
-        readable = {"date": "a date column", "units": "a units sold / quantity column"}
-        raise CsvValidationError(
-            "Could not find "
-            + " and ".join(readable[m] for m in missing)
-            + f". Columns found: {', '.join(columns)}. Rename the columns (e.g. 'Date', 'Units Sold') "
-            "or provide an explicit column mapping."
-        )
+        raise CsvValidationError(_missing_columns_message(frame, missing, mapping, methods))
     return mapping, methods
+
+
+class _ContentFallback:
+    """The columns the content fallback may read as the date or the units, worked out once for a file."""
+
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self._frame = frame
+
+    @cached_property
+    def _date_like(self) -> list[str]:
+        frame = self._frame
+        return [c for c in frame.columns if date_parse_rate(frame[c]) >= 0.9 and numeric_parse_rate(frame[c]) < 0.5]
+
+    @cached_property
+    def _units_like(self) -> list[str]:
+        frame = self._frame
+        return [c for c in frame.columns if _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.9]
+
+    def dates(self, taken: set[str]) -> list[str]:
+        """The columns not in *taken* that hold dates, not numbers."""
+        return [c for c in self._date_like if c not in taken]
+
+    def units(self, taken: set[str]) -> list[str]:
+        """The columns not in *taken* that hold numbers and whose name does not say they are something else."""
+        return [c for c in self._units_like if c not in taken]
+
+    def kept_for_required(self, used: set[str], mapping: dict[str, str], spoilt_units: bool) -> set[str]:
+        """The columns a text field may not take from the language-model pass while the date or units is still missing.
+
+        The language model matches a header by its meaning, whatever the column holds, so "Quarter", "When" or
+        "Shipped" can be taken for the category. When such a column is the only one left that the content fallback
+        could read as the date, or as the units, it is kept for them: otherwise the file is refused for a missing date
+        or units column that it has.
+        """
+        kept: set[str] = set()
+        if "date" not in mapping and len(dates := self.dates(used)) == 1:
+            kept.update(dates)
+        if "units" not in mapping and not spoilt_units and len(units := self.units(used)) == 1:
+            kept.update(units)
+        return kept
+
+
+def _name_words(column: str) -> list[str]:
+    """The words of a column's name, with "UnitPrice" read as "Unit Price"."""
+    return normalize_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", column)).split()
+
+
+def _may_be(fld: str, column: str) -> bool:
+    """False for a column whose name says it is not the units sold, such as "Unit Price", "Store" or "Week".
+
+    Such a column holds numbers, so it would otherwise be taken for the units by its contents, or by the "unit" in its
+    name, and a model would be trained on prices, store numbers or week numbers.
+    """
+    if fld != "units":
+        return True
+    names = _name_words(column)
+    words = set(names)
+    quantity = bool(words & _QUANTITY_WORDS) or names[-1:] == ["sales"]
+    return not (words & _MONEY_WORDS or (words & _NOT_UNITS_WORDS and not quantity))
+
+
+def _names_elsewhere(column: str) -> bool:
+    """True for a column named only for the store, period or trading partner, such as "Store", "StoreID" or "Week No".
+
+    The language-model pass leaves such a column out. A name that also says what it holds, such as "Store Category" or
+    "Week Qty", is not one, and the dictionary match before that pass is not affected.
+    """
+    words = set(_name_words(column))
+    return bool(words & _ELSEWHERE_WORDS) and words <= _ELSEWHERE_WORDS | _LABEL_WORDS
+
+
+def _named_column(frame: pd.DataFrame, fld: str, taken: set[str]) -> str | None:
+    """The column whose name best matches *fld*, whatever it holds, among those not in *taken*."""
+    spec = FIELD_SPECS[fld]
+    best, best_score = None, 0.8
+    for column in frame.columns:
+        if column in taken or not _may_be(fld, column):
+            continue
+        score = _header_score(column, spec)
+        if fld == "units" and normalize_text(column) in AMBIGUOUS_UNITS_HEADERS:
+            score = max(score, 0.8)
+        if score >= best_score and (best is None or score > best_score):
+            best, best_score = column, score
+    return best
+
+
+_STARTS_WITH_NUMBER = re.compile(r"[(+\-]?[$€£¥₹₽]?\s*\d")
+
+
+def _starts_with_numbers(frame: pd.DataFrame, column: str | None) -> bool:
+    """True when most of a column's values start with a number, as "3 pcs" does and a unit code such as "CS12" not."""
+    if column is None:
+        return False
+    sample = frame[column].astype(str).str.strip()
+    sample = sample[sample != ""].head(500)
+    return not sample.empty and bool(sample.str.match(_STARTS_WITH_NUMBER).mean() >= 0.8)
+
+
+def _unreadable_values(series: pd.Series, kind: str, shown: int = 3) -> list[str]:
+    """The first few different values of a date or number column that cannot be read as one."""
+    readable = _is_date if kind == "date" else lambda value: not np.isnan(_parse_number(value))
+    values = series.astype(str).str.strip()
+    found = []
+    for value in values[values != ""].drop_duplicates().head(500):
+        if not readable(value):
+            found.append(value)
+            if len(found) == shown:
+                break
+    return found
+
+
+def _looks_like_excel_dates(values: list[str]) -> bool:
+    """True for whole numbers such as 45296, which is how Excel stores 5 January 2024 in a cell not shown as a date."""
+    return bool(values) and all(value.isdigit() and 20_000 <= int(value) <= 80_000 for value in values)
+
+
+def _unreadable_column_message(frame: pd.DataFrame, fld: str, column: str) -> str:
+    kind = FIELD_SPECS[fld].kind
+    values = _unreadable_values(frame[column], kind)
+    examples = [f"'{value}'" for value in values]
+    such_as = ""
+    if examples:
+        listed = examples[0] if len(examples) == 1 else f"{', '.join(examples[:-1])} and {examples[-1]}"
+        such_as = f", such as {listed}"
+    found = f"The '{column}' column was found, but too many of its values are not {kind}s{such_as}."
+    if kind == "number":
+        return (
+            f"{found} Keep only the number of units in each cell, for example 12 rather than 12 pcs, and upload the "
+            "file again."
+        )
+    if _looks_like_excel_dates(values):
+        return (
+            f"{found} Numbers like these are dates as Excel stores them: format the column as dates in Excel, save the "
+            "file and upload it again."
+        )
+    return (
+        f"{found} Write the dates in a format such as 2024-03-31, 03/31/2024 or 31.03.2024 and upload the file again."
+    )
+
+
+def _missing_columns_message(
+    frame: pd.DataFrame, missing: list[str], mapping: dict[str, str], methods: dict[str, str]
+) -> str:
+    """Explain why the date or units column was not found.
+
+    A column that has the field's name but values that cannot be read is named, with a few of those values, instead of
+    asking for a column that is already there to be renamed. A column taken for another field only by its contents
+    may still be named: a date column written as numbers is otherwise taken for the units.
+    """
+    taken = {column for fld, column in mapping.items() if methods.get(fld) != "content"}
+    parts, not_found, named = [], [], set()
+    for fld in missing:
+        column = _named_column(frame, fld, taken)
+        if column is None:
+            not_found.append(fld)
+        else:
+            parts.append(_unreadable_column_message(frame, fld, column))
+            taken.add(column)
+            named.add(column)
+    if not_found:
+        readable = {"date": "a date column", "units": "a units sold / quantity column"}
+        names = {"date": "'Date'", "units": "'Units Sold'"}
+        passed_over = ""
+        # The date, the revenue and a column named above are accounted for; a column given to a text field is not.
+        explained = {column for fld, column in mapping.items() if FIELD_SPECS[fld].kind != "text"} | named
+        if "units" in not_found:
+            others = [
+                f"'{c}'"
+                for c in frame.columns
+                if c not in explained and not _may_be("units", c) and numeric_parse_rate(frame[c]) >= 0.8
+            ]
+            if others:
+                listed = others[0] if len(others) == 1 else f"{', '.join(others[:-1])} and {others[-1]}"
+                one = len(others) == 1
+                passed_over = (
+                    f" {listed} {'was' if one else 'were'} not taken for the units sold, because "
+                    f"{'its name says it holds' if one else 'their names say they hold'} something else."
+                )
+        parts.append(
+            "Could not find "
+            + " and ".join(readable[m] for m in not_found)
+            + f". Columns found: {', '.join(frame.columns)}.{passed_over} Rename the columns (e.g. "
+            + ", ".join(names[m] for m in not_found)
+            + ") or provide an explicit column mapping."
+        )
+    return " ".join(parts)
 
 
 # ---------------------------------------------------------------------- main entry
@@ -1003,6 +1240,8 @@ def parse_sales_csv(
             "mistyped, correct it and upload the file again."
         )
         clean = clean.loc[~stray]
+    if step := months_apart(clean["date"]):
+        raise CsvValidationError(cadence_error(clean["date"], step))
     if empty := empty_months_warning(clean["date"]):
         warnings.append(empty)
 
