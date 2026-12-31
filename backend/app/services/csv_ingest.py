@@ -706,15 +706,17 @@ def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
 
 
 # A time of day after the date, such as 10:00, 10:00:00.000 or 10:00 PM, and any time zone after it, as web shops
-# and payment systems write them: Z, UTC, GMT+1, +01:00 or +0100. Sales are counted by day, as for a workbook, so the
-# time is set aside before the date's format is chosen. Every date style is then read with or without a time, and
-# day-first dates with one are settled like the same dates without it instead of falling to the free-form parser,
-# which reads them month first. The zone is not converted, so each sale stays on the day written in the file:
-# converting would move evening sales to another day, and a year of European times mixes +01:00 and +02:00, which
-# pandas cannot hold in one column.
+# and payment systems write them: Z, UTC, GMT+1, +01:00 or +0100, or as tills and ERP systems name it: EST, CET or
+# MESZ, two to five capital letters after a space. Sales are counted by day, as for a workbook, so the time is set
+# aside before the date's format is chosen. Every date style is then read with or without a time, and day-first dates
+# with one are settled like the same dates without it instead of falling to the free-form parser, which reads them
+# month first. The zone is not converted, so each sale stays on the day written in the file: converting would move
+# evening sales to another day, a year of European times mixes +01:00 and +02:00, which pandas cannot hold in one
+# column, and a name such as IST or CST means different zones in different countries. Other text after the time,
+# such as a note, is not a zone name, so the value stays unreadable instead of being cut short.
 _TIME_AFTER_DATE = re.compile(
     r"(?:\s+|(?<=\d)T)\d{1,2}:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]\.?m\.?)?"
-    r"(?:\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?))?$",
+    r"(?:\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?)|\s+(?-i:[A-Z]{2,5}))?$",
     re.IGNORECASE,
 )
 

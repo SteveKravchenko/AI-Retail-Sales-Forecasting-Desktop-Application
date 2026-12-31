@@ -79,8 +79,9 @@ The parser accepts:
 - `,` `;` tab or `|` as the delimiter;
 - ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`, `31/03/2024` or `31-03-2024`), two-digit-year
   (`31.03.24`) and month-only (`Mar 2024`) dates. A time after the date, such as `10:00`, `10:00:00.000` or `10:00 PM`,
-  and a time zone after it, as in `2024-03-31T18:30:00Z` or `+01:00`, are ignored, so each sale counts on the day
-  written in the file;
+  and a time zone after it, as in `2024-03-31T18:30:00Z` or `+01:00`, or named in capitals, as in
+  `2024-03-31 18:30 EST` or `31.03.2024 18:30 MESZ`, are ignored, so each sale counts on the day written in the file.
+  Other text after the time, such as a note, makes the date unreadable;
 - ISO weeks (`2024-W05` or `2024W05`), as systems that report sales by week write them. Each week is read as the Monday
   that starts it, so a week counts in the month of its Monday: `2025-W01` starts on 30 December 2024 and counts in
   December. Week 53 is read in the years that have one; a week that does not exist, such as `2021-W53`, is skipped

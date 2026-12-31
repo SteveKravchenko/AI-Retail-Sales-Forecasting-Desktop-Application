@@ -891,7 +891,7 @@
     },
     {
       "id": "T043",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read dates followed by a named time zone such as EST or CET",
       "area": "import",
       "priority": 2,
@@ -906,6 +906,52 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
+    },
+    {
+      "id": "T044",
+      "status": "todo",
+      "title": "fix(forecast): make the prediction interval cover as many months as it says",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Buyers size safety stock from the upper bound, but the interval is far narrower than the model's real errors. Confirmed on 2026-12-30 with rolling back-tests on the sample data (fit at every third month from month 24, forecast 6 months, all products and three categories): Prophet's '80%' interval contained the actual sales in 26% of months for all products and 38-48% for the categories, and the seasonal-trend engine's in 50-69%. Prophet's band comes from its in-sample noise, which a yearly-seasonal fit on monthly data drives close to zero, and it barely widens with distance: a forecast for December 2029 from data ending December 2024 had a band of +-0.9%, narrower than January 2025's +-3%, while the model's own hold-out error was 3.5%. Training already forecasts months it has not seen in its back-tests, so the interval can be set from those errors.",
+      "accept": [
+        "In the same rolling back-tests on the sample data, the 80% interval contains the actual sales in at least 70% of months for all products and for each category, with both engines",
+        "The interval is never narrower than the engine's own, and it widens with the distance from the last month of training, so a month five years ahead has a wider interval than the first forecast month",
+        "A 95% interval is wider than a 90% one, which is wider than an 80% one",
+        "Models trained by earlier versions, which have no back-test errors stored, still forecast with the interval they had",
+        "The user guide says how the interval is set; tests cover the coverage, the widening with distance, the order of the widths and an old model"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/app/services/forecast_service.py",
+        "backend/tests/test_forecasting.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T045",
+      "status": "todo",
+      "title": "fix(forecast): forecast a category that stopped selling from the months it sold nothing",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "A category's model is trained only up to the category's own last sale, so the months after it, in which nothing of the category sold, are never seen. Confirmed on 2026-12-30: in a file running from January 2022 to December 2024 whose 'Stopped' category last sold in June 2023, the category model was trained on January 2022 to June 2023 and forecast 518, 509 and 520 units for January to March 2025, with no warning. A buyer would order stock for a product line that has not sold for 18 months. Months with no rows between a category's first and last sale already count as no sales; the months after its last sale, up to the file's last trained month, should too.",
+      "accept": [
+        "A category whose last sale is before the last month the whole file is trained on is trained up to that month, with the months after its last sale as months with no sales, so its forecast reflects that it stopped selling",
+        "The training warnings name the category's last month with sales and how many months without sales follow it",
+        "A category that sells in the file's last month is trained as before, and an unfinished last month of the file stays out of every category's training",
+        "A category that started selling after the file's first month is still trained from its first sale",
+        "Tests cover a stopped category, a category that sells to the end, a stopped category in a file with an unfinished last month, and a category that started late; the user guide says how such categories are trained"
+      ],
+      "files": [
+        "backend/app/services/model_service.py",
+        "backend/tests/test_api.py",
         "docs/user-guide.md"
       ],
       "dependsOn": []
