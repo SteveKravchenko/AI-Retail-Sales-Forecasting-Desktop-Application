@@ -913,7 +913,7 @@
     },
     {
       "id": "T044",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): make the prediction interval cover as many months as it says",
       "area": "forecast",
       "priority": 1,
@@ -932,7 +932,8 @@
         "backend/tests/test_forecasting.py",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
     },
     {
       "id": "T045",

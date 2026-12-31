@@ -196,6 +196,13 @@ with the prediction interval shaded. The number of history months shown can be c
 below lists the predicted units for each month. Hover over a row to see its prediction interval. The page, the chart
 image and the Excel and PDF exports name the interval the model was trained with, such as "95% prediction interval".
 
+The interval comes from the errors the model made during training on months it had not seen: each back-test
+forecasts the months after its training data, and the interval is made wide enough to hold the actual sales of those
+months as often as it says, for example in 8 months out of 10 for an 80% interval. Beyond the months the back-tests
+reached (up to 6), it widens with the distance, so a forecast years after the last sale is far less certain than next
+month's. On the sample data the 80% interval for January 2025 is 18,067 to 20,219 units, and for December 2029
+49,364 to 70,704. Models trained by earlier versions keep the narrower interval they had until they are trained again.
+
 **Export** saves the forecast as:
 
 | Format | Contents |

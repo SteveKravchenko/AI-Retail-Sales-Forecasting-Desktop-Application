@@ -723,6 +723,37 @@ def test_forecast_names_the_interval_its_model_was_trained_with(client):
     assert client.get(f"/api/v1/forecasts/{wide['id']}").json()["interval_width"] == 0.8
 
 
+def test_a_forecast_interval_covers_the_errors_its_model_made_in_back_tests(client):
+    from app.models import TrainedModel
+    from app.services import forecasting
+
+    days = pd.date_range("2022-01-01", "2024-12-31")
+    _, model = train_on(
+        client, [f"{day:%Y-%m-%d},{100 + i // 10 + (i * 37) % 23},Garden\n" for i, day in enumerate(days)]
+    )
+    calibration = model["params"]["interval_calibration"]
+    assert calibration["errors"] >= 3 and calibration["error_rms"] > 0
+    with client.app.state.ctx.db.session() as session:
+        stored = session.get(TrainedModel, model["id"])
+        payload, profile = stored.model_payload, stored.regressor_profile
+    own = [
+        (float(round(row.yhat_lower)), float(round(row.yhat_upper)))
+        for row in forecasting.predict(payload, profile, "2025-01-01", 3).itertuples()
+    ]
+
+    covered = forecast_from(client, model, "2025-01")
+    assert all(
+        p["lower"] <= lower and p["upper"] >= upper for p, (lower, upper) in zip(covered["points"], own, strict=True)
+    )
+    assert sum(p["upper"] - p["lower"] for p in covered["points"]) > sum(upper - lower for lower, upper in own)
+
+    # Models trained by earlier versions have no back-test errors stored and keep the engine's own interval.
+    with client.app.state.ctx.db.session() as session:
+        stored = session.get(TrainedModel, model["id"])
+        stored.params = {key: value for key, value in stored.params.items() if key != "interval_calibration"}
+    assert [(p["lower"], p["upper"]) for p in forecast_from(client, model, "2025-01")["points"]] == own
+
+
 def test_delete_model_and_dataset_cascade(client, dataset, model):
     client.post("/api/v1/forecasts", json={"dataset_id": dataset["id"], "start_year": 2025, "start_month": 1})
     assert client.delete(f"/api/v1/models/{model['id']}").status_code == 204
