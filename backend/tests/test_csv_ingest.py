@@ -325,6 +325,50 @@ def test_a_file_that_mixes_time_zones_keeps_the_days_written(zone):
     assert parsed.warnings == []
 
 
+# Tills and ERP systems that name the zone after the time. The name is set aside with the time, so each sale stays on
+# the day written, whatever the abbreviation means where the file was made.
+NAMED_ZONE_STAMPS = [
+    "{:%Y-%m-%d %H:%M:%S} EST",
+    "{:%Y-%m-%dT%H:%M:%S} AEDT",
+    "{:%d.%m.%Y %H:%M} CET",
+    "{:%d.%m.%Y %H:%M:%S} MESZ",  # German summer time
+    "{:%d/%m/%Y %H:%M} BST",
+    "{:%m/%d/%Y %I:%M %p} EST",
+    "{:%m/%d/%Y %I:%M:%S %p} PDT",
+]
+
+
+@pytest.mark.parametrize("stamp", NAMED_ZONE_STAMPS)
+def test_dates_with_a_named_time_zone_keep_the_day_written(stamp):
+    # 22:30 is late enough to land on the next day if the zone were converted to UTC.
+    parsed = parse_sales_csv(_sales_csv([stamp.format(day + pd.Timedelta("22:30:00")) for day in DAYS_2024]))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+def test_am_and_pm_before_a_named_zone_are_read_as_part_of_the_time():
+    parsed, fmt = parse_dates(
+        pd.Series(["01/15/2024 10:00 PM EST", "01/16/2024 9:15 AM EST", "01/17/2024 12:00 AM CST"])
+    )
+    assert fmt == "%m/%d/%Y"
+    assert parsed.tolist() == [pd.Timestamp("2024-01-15"), pd.Timestamp("2024-01-16"), pd.Timestamp("2024-01-17")]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-01-05 10:00 Sale",  # a note, not a zone name in capitals
+        "2024-01-05 10:00 closed early",
+        "2024-01-05 10:00 CLOSED",  # longer than a zone name
+        "2024-01-05 10:00 EST late",
+        "2024-01-05 EST",  # a zone name without a time
+    ],
+)
+def test_text_after_a_date_that_is_not_a_zone_name_leaves_the_value_unreadable(value):
+    parsed, _ = parse_dates(pd.Series([value]))
+    assert parsed.isna().all()
+
+
 def test_compact_iso_dates_with_mixed_zones_are_read_without_the_zone():
     # No separators, so the zone is left to the free-form parser, which cannot hold +01:00 and +02:00 in one column.
     parsed, fmt = parse_dates(pd.Series(["20240105T100000+0100", "20240706T233000+0200", "20240707T100000Z"]))

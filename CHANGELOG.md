@@ -57,6 +57,11 @@ All notable changes to this project are documented here. The format follows
   now set aside before the date's style is chosen, as it already was for Excel workbooks, so every date style reads
   the same with or without a time, and a column with times on only some rows is read with one date style. US dates
   with a time, such as `01/31/2024 12:00:00 AM`, are still read month first.
+- Dates whose time is followed by a zone name, such as `2024-01-05 10:00:00 EST`, `05.01.2024 10:00 CET`,
+  `05.01.2024 10:00:00 MESZ` or `01/05/2024 10:00 PM EST` from a till or ERP export, are read instead of the file being
+  refused because "too many of its values are not dates". The name, two to five capital letters, is set aside with
+  the time, so each sale stays on the day written in the file, whatever the abbreviation means where the file was made.
+  Other text after the time, such as a note typed into the date cell, still makes the date unreadable.
 - A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
   is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
   `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
