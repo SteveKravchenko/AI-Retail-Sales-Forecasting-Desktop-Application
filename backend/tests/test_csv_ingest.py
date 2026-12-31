@@ -336,6 +336,66 @@ def test_compact_iso_dates_with_mixed_zones_are_read_without_the_zone():
     ]
 
 
+# Retail systems that report by ISO week write the week, such as 2024-W05 or 2024W05, instead of a date. A week is read
+# as the Monday that starts it, like the same file dated by its Mondays, so it counts in the month of its Monday.
+WEEKS = pd.date_range("2023-01-02", periods=104, freq="W-MON")  # 2023-W01 to 2024-W52
+
+
+def _monthly_units(parsed) -> pd.Series:
+    return parsed.frame.groupby(parsed.frame["date"].dt.to_period("M"))["units"].sum()
+
+
+@pytest.mark.parametrize("label", ["%G-W%V", "%GW%V"], ids=["2024-W05", "2024W05"])
+def test_a_weekly_file_with_iso_week_labels_is_read_like_the_same_file_dated_by_its_mondays(label):
+    by_week = parse_sales_csv(_sales_csv(WEEKS.strftime(label)).replace(b"Date,", b"Week,", 1))
+    by_monday = parse_sales_csv(_sales_csv(WEEKS.strftime("%Y-%m-%d")))
+    assert by_week.column_mapping["date"] == "Week"
+    assert list(by_week.frame["date"]) == list(WEEKS)
+    pd.testing.assert_series_equal(_monthly_units(by_week), _monthly_units(by_monday))
+    assert by_week.rejected_rows == 0
+    assert by_week.warnings == by_monday.warnings == []
+
+
+@pytest.mark.parametrize(
+    "label,monday",
+    [
+        ("2024-W05", "2024-01-29"),
+        ("2024W05", "2024-01-29"),
+        ("2024-w05", "2024-01-29"),
+        ("2020-W53", "2020-12-28"),  # 2020 has 53 ISO weeks
+        ("2020-W01", "2019-12-30"),  # a week counts in the month of its Monday
+        ("2025-W01", "2024-12-30"),
+    ],
+)
+def test_a_week_label_is_read_as_the_monday_that_starts_the_week(label, monday):
+    parsed, _ = parse_dates(pd.Series([label]))
+    assert parsed.tolist() == [pd.Timestamp(monday)]
+
+
+@pytest.mark.parametrize("label", ["2021-W53", "2024-W00", "2024-W54"])
+def test_a_week_that_does_not_exist_is_not_a_date(label):
+    parsed, _ = parse_dates(pd.Series([label]))
+    assert parsed.isna().all()
+
+
+def test_a_week_that_does_not_exist_is_skipped_like_any_other_unreadable_date():
+    weeks = pd.date_range("2020-01-06", "2021-12-27", freq="W-MON")  # 2020-W02 to 2021-W52, with 2020-W53
+    parsed = parse_sales_csv(_sales_csv([*weeks.strftime("%G-W%V"), "2021-W53"]))
+    assert pd.Timestamp("2020-12-28") in set(parsed.frame["date"])
+    assert list(parsed.frame["date"]) == list(weeks)
+    assert parsed.rejected_rows == 1
+    assert parsed.warnings == ["1 row(s) skipped because the date could not be parsed."]
+
+
+def test_a_file_that_mixes_week_labels_and_dates_reads_both():
+    # An export that labels the first year by week and the second by the Monday of each week.
+    written = [*WEEKS[:52].strftime("%G-W%V"), *WEEKS[52:].strftime("%Y-%m-%d")]
+    parsed = parse_sales_csv(_sales_csv(written))
+    assert list(parsed.frame["date"]) == list(WEEKS)
+    assert parsed.rejected_rows == 0
+    assert parsed.warnings == []
+
+
 def test_month_only_dates():
     series = pd.Series(["Jan 2024", "Feb 2024", "Mar 2024"])
     parsed, fmt = parse_dates(series)

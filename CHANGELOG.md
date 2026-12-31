@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
   they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
   in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
   files are still refused.
+- Weekly sales files that label each row with its ISO week, such as `2024-W05` or `2024W05`, are read instead of being
+  refused because "too many of its values are not dates". Each week is read as the Monday that starts it, so the file
+  gives the same monthly totals as the same sales dated by their Mondays, and a week counts in the month of its Monday.
+  Week 53 is read in the years that have one; a week that does not exist, such as `2021-W53`, is skipped and counted
+  like any other unreadable date.
 
 ### Changed
 
