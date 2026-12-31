@@ -40,6 +40,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Prediction intervals hold the actual sales about as often as they say. They came from how closely the model fit the
+  months it was trained on, which is far closer than it forecasts: in rolling back-tests on the sample data, the 80%
+  interval held the actual sales in about a quarter of the months for all products and in at most 69% for any
+  category, so stock ordered to the upper bound ran short far more often than the interval suggested. It barely
+  widened with distance either: December 2029, five years after the sample's last sale, had a narrower interval than
+  January 2025. The interval is now set from the errors each model made in its training back-tests on months it had
+  not seen, and widens beyond the months those back-tests reached. In the same rolling back-tests, 80% intervals now
+  hold the actual sales in 76-93% of months for each scope (83% overall), and 90% and 95% intervals in 90-94% and
+  94-99% overall. On the sample data
+  January 2025's 80% interval is now ±5.6% instead of ±3.2%, and December 2029's ±18% instead of ±0.9%. Forecasts
+  themselves do not change. Models trained by earlier versions keep the interval they had until they are trained again.
 - Sales files with ISO timestamps that carry a time zone, such as `2024-01-05T10:00:00Z` or
   `2024-01-05T10:00:00+01:00` from a web shop or payment system, are read instead of failing the upload with
   "Internal server error". A European shop's export over a year, with `+01:00` in winter and `+02:00` in summer, and

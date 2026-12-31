@@ -79,6 +79,12 @@ def sample_csv(sample_rows) -> bytes:
     return rows_to_csv(sample_rows)
 
 
+@pytest.fixture(scope="session")
+def shipped_sample_csv() -> bytes:
+    """The sample file shipped with the app (sample-data/historical_sales_data.csv), as its generator writes it."""
+    return rows_to_csv(generate(date(2021, 1, 1), date(2024, 12, 31), seed=42))
+
+
 @pytest.fixture()
 def hashing_preprocessor() -> LlmPreprocessor:
     return LlmPreprocessor(HashingEncoder(), enabled=True)

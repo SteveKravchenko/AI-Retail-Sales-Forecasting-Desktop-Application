@@ -93,6 +93,8 @@ def create_forecast(session: Session, request: ForecastRequest) -> Forecast:
             start,
             request.horizon_months,
             interval_width=interval_width(model),
+            calibration=(model.params or {}).get("interval_calibration"),
+            training_end=model.training_end,
         )
     except forecasting.ForecastingError as exc:
         raise UnprocessableError(str(exc)) from exc

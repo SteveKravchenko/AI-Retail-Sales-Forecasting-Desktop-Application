@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from app.services import forecasting
+from app.services.csv_ingest import parse_sales_csv
 from app.services.forecasting import (
     ForecastingError,
     TrainingOptions,
@@ -377,3 +378,90 @@ def test_a_single_configuration_is_scored_on_the_last_months_without_a_choice():
     )
     assert result.metrics["mape"] == expected["mape"]
     assert not any("too short" in w for w in result.warnings)
+
+
+# ------------------------------------------------------------ prediction interval
+
+
+@pytest.fixture(scope="module")
+def sample_monthly(shipped_sample_csv) -> dict[str, pd.DataFrame]:
+    """Monthly units of the sample file shipped with the app, for all products and three of its categories."""
+    frame = parse_sales_csv(shipped_sample_csv).frame
+    category = frame["category"].str.lower()
+    scopes = {"all products": frame}
+    # The file spells each category several ways, such as GROCERY, Groceries and grocery.
+    scopes |= {name: frame[category.str.startswith(name[:4].lower())] for name in ("Apparel", "Electronics", "Grocery")}
+    return {
+        name: pd.DataFrame({"ds": months.index.to_timestamp(), "y": months.to_numpy(dtype=float)})
+        for name, months in (
+            (name, rows.groupby(rows["date"].dt.to_period("M"))["units"].sum()) for name, rows in scopes.items()
+        )
+    }
+
+
+def _forecast(result, start, horizon: int, width: float = 0.8, calibrated: bool = True) -> pd.DataFrame:
+    calibration = result.params["interval_calibration"] if calibrated else None
+    return predict(result.payload, result.regressor_profile, start, horizon, width, calibration, result.training_end)
+
+
+@pytest.mark.parametrize("engine", ["prophet", "seasonal_trend"])
+def test_the_interval_holds_the_actual_sales_as_often_as_it_says(engine, sample_monthly):
+    # Rolling back-tests: train at every third month from the 24th and forecast the next six months. The engines' own
+    # 80% intervals held the actual sales in 26-69% of these months.
+    np.random.seed(0)  # Prophet draws its own interval at random
+    every = []
+    for name, history in sample_monthly.items():
+        inside = []
+        for cut in range(24, len(history) - 5, 3):
+            result = train(history.iloc[:cut], TrainingOptions(use_llm_features=False, engine=engine))
+            actual = history["y"].iloc[cut : cut + 6].to_numpy()
+            out = _forecast(result, history["ds"].iloc[cut], 6)
+            inside += list((out["yhat_lower"] <= actual) & (actual <= out["yhat_upper"]))
+        assert np.mean(inside) >= 0.7, name
+        every += inside
+    assert np.mean(every) <= 0.92  # not so wide that it says nothing
+
+
+def test_the_interval_widens_with_the_distance_from_the_data():
+    result = train(synthetic_history(48), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
+    assert result.training_end == pd.Timestamp("2023-12-01")
+
+    def relative_width(month: str) -> float:
+        out = _forecast(result, month, 1)
+        return float((out["yhat_upper"] - out["yhat_lower"]).iloc[0] / out["yhat"].iloc[0])
+
+    assert relative_width("2028-12-01") > 2.5 * relative_width("2024-01-01")
+
+
+def test_a_wider_interval_asked_for_is_wider():
+    result = train(synthetic_history(48), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
+    spans = [
+        (out["yhat_upper"] - out["yhat_lower"]).to_numpy()
+        for out in (_forecast(result, "2024-01-01", 12, w) for w in (0.8, 0.9, 0.95))
+    ]
+    assert (spans[0] < spans[1]).all() and (spans[1] < spans[2]).all()
+
+
+def test_the_interval_is_never_narrower_than_the_engines_own():
+    result = train(synthetic_history(48), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
+    own = _forecast(result, "2024-01-01", 12, calibrated=False)
+    calibrated = _forecast(result, "2024-01-01", 12)
+    assert calibrated["yhat"].tolist() == own["yhat"].tolist()
+    assert (calibrated["yhat_lower"] <= own["yhat_lower"]).all() and (
+        calibrated["yhat_upper"] >= own["yhat_upper"]
+    ).all()
+    assert (calibrated["yhat_upper"] - calibrated["yhat_lower"]).sum() > (own["yhat_upper"] - own["yhat_lower"]).sum()
+
+
+def test_too_few_back_test_months_keep_the_engines_interval():
+    # Ten months leave two back-test months, too few to say how large the errors are.
+    result = train(synthetic_history(10), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
+    assert result.params["interval_calibration"] is None
+    assert _forecast(result, "2020-11-01", 3).equals(_forecast(result, "2020-11-01", 3, calibrated=False))
+
+
+def test_back_tests_on_less_than_two_years_are_left_out_of_the_interval():
+    # 36 months: the back-tests trained on 24 and 30 months are used, those trained on 12 and 18 are not.
+    result = train(synthetic_history(36), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
+    assert result.metrics["holdout_months"] == 6 and result.metrics["selection_windows"] == 3
+    assert result.params["interval_calibration"]["errors"] == 12
