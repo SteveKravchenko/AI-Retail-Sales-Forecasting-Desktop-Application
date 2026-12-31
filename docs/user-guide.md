@@ -61,7 +61,7 @@ supplier, such as `Store`, `Week No` or `Supplier Name`, instead of reading it a
 
 | Field | Required | Recognised names (examples) |
 |---|---|---|
-| Date | yes | date, order date, sale date, transaction date, txn date, invoice date, day, month, period |
+| Date | yes | date, order date, sale date, transaction date, txn date, invoice date, day, week, month, period |
 | Units sold | yes | units, units sold, qty, quantity, quantity sold, sold |
 | Revenue | no | revenue, sales amount, amount, total, net sales, gross sales, turnover |
 | Product | no | product, product name, item, sku, article, item description |
@@ -81,6 +81,10 @@ The parser accepts:
   (`31.03.24`) and month-only (`Mar 2024`) dates. A time after the date, such as `10:00`, `10:00:00.000` or `10:00 PM`,
   and a time zone after it, as in `2024-03-31T18:30:00Z` or `+01:00`, are ignored, so each sale counts on the day
   written in the file;
+- ISO weeks (`2024-W05` or `2024W05`), as systems that report sales by week write them. Each week is read as the Monday
+  that starts it, so a week counts in the month of its Monday: `2025-W01` starts on 30 December 2024 and counts in
+  December. Week 53 is read in the years that have one; a week that does not exist, such as `2021-W53`, is skipped
+  like any other date that cannot be read;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
 A number such as `1.250` or `1,250` could be 1250 or 1.25, so each number column is read one way throughout. Its other

@@ -869,7 +869,7 @@
     },
     {
       "id": "T042",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): read ISO week labels such as 2024-W05 as the Monday of that week",
       "area": "import",
       "priority": 2,
@@ -886,7 +886,8 @@
         "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
     },
     {
       "id": "T043",

@@ -10,7 +10,7 @@ produce (point-of-sale systems, ERPs, spreadsheets):
 * header mapping to canonical fields via synonyms, fuzzy matching and the
   preprocessing language model (GPT-2 by default), verified against the column
   *contents*
-* robust date parsing (ISO, US, European, month-only formats)
+* robust date parsing (ISO, US, European, month-only formats and ISO week labels)
 * robust number parsing (currency symbols, thousands separators, European
   decimals, accounting-style negatives)
 """
@@ -25,6 +25,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from functools import cached_property, lru_cache
 
 import numpy as np
@@ -718,10 +719,32 @@ _TIME_AFTER_DATE = re.compile(
 )
 
 
+# An ISO 8601 week, such as 2024-W05 or 2024W05, as retail systems that report by week label their rows. It is read as
+# the Monday that starts the week, the way a file dated by its Mondays is, so the week counts in the month of its
+# Monday: 2025-W01 starts on 30 December 2024. A week its year does not have, such as 2021-W53, is left as written, so it
+# is skipped and counted like any other date that cannot be read.
+_ISO_WEEK = re.compile(r"(\d{4})-?W(\d\d)", re.IGNORECASE)
+
+
+def _week_monday(label: str) -> str:
+    """The Monday of an ISO week label as YYYY-MM-DD, or the label as written when its year has no such week."""
+    match = _ISO_WEEK.fullmatch(label)
+    try:
+        return date.fromisocalendar(int(match[1]), int(match[2]), 1).isoformat()
+    except ValueError:
+        return label
+
+
 def _date_part(values: pd.Series) -> pd.Series:
-    """The values without the time of day after the date, worked out once for each distinct value."""
+    """The values as dates are read, worked out once for each distinct value.
+
+    The time of day after the date is set aside, and an ISO week label is replaced by the Monday that starts the week.
+    """
     distinct = pd.Series(values.unique(), dtype=object)
     stripped = distinct.str.replace(_TIME_AFTER_DATE, "", regex=True)
+    weeks = stripped.str.fullmatch(_ISO_WEEK)
+    if weeks.any():
+        stripped[weeks] = stripped[weeks].map(_week_monday)
     if stripped.equals(distinct):
         return values
     return values.map(dict(zip(distinct, stripped, strict=True)))
