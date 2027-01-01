@@ -68,6 +68,14 @@ supplier, such as `Store`, `Week No` or `Supplier Name`, instead of reading it a
 | Category | no | category, product category, department, dept, class, product group, segment |
 | Notes | no | notes, comments, remarks, store notes, event, events |
 
+The usual names in **German, French, Spanish, Italian and Dutch** are recognised too, with or without accents and in
+capitals or not: for example `Datum`, `Menge`, `Umsatz`, `Warengruppe` and `Artikel`; `Date de vente`, `Quantité`,
+`Chiffre d'affaires`, `Catégorie` and `Produit`; `Fecha`, `Cantidad`, `Importe`, `Familia` and `Producto`; `Data`,
+`Quantità`, `Fatturato`, `Reparto` and `Articolo`; `Verkoopdatum`, `Aantal`, `Omzet`, `Productgroep` and
+`Omschrijving`. A price, cost, week, year or store in those languages, such as `Stückpreis`, `Prix`, `Kalenderwoche`
+or `Filiale`, is never read as the units. `Ventas`, `Ventes`, `Vendite`, `Verkauf` and `Verkoop` are read like
+`Sales`: as the units only when no column is named for them.
+
 The parser accepts:
 
 - Excel workbooks (`.xlsx`): the first sheet is read like a CSV file, so put the sales there (move the sheet to the

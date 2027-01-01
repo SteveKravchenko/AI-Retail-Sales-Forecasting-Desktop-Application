@@ -982,7 +982,7 @@
     },
     {
       "id": "T047",
-      "status": "todo",
+      "status": "done",
       "title": "feat(ingest): recognise German, French, Spanish, Italian and Dutch column headers",
       "area": "ingest",
       "priority": 2,
@@ -997,6 +997,53 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
+    },
+    {
+      "id": "T048",
+      "status": "blocked",
+      "title": "fix(forecast): let automatic training choose the seasonal-trend engine when it back-tests better than Prophet",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "With the engine set to automatic, the back-tests that choose the model compare only Prophet's seasonality modes and the store-note events; the seasonal-trend engine is used only when Prophet fails. Prophet forecasts sharply seasonal categories badly, and nothing catches it. Confirmed on 2026-12-31: a category sold only from 1 November to 24 December, at the same level for four years (1,463 and 2,180 units in November and December 2024), gets a Prophet forecast of 2,041 and 3,066 units for November and December 2025, about 40% too much stock, with a back-tested MAPE of 41%. The seasonal-trend engine trained on the same file forecasts 1,484 and 2,162 with a back-tested MAPE of 1.5%, but automatic training never considers it.",
+      "accept": [
+        "With the engine set to automatic, the seasonal-trend engine is back-tested on the same windows as the Prophet configurations, with and without the store-note events, and the configuration with the lowest average error is trained, whichever engine it uses; a tie keeps Prophet",
+        "The compared configurations in the training result name their engine, and the Train Model page labels each one with it",
+        "Choosing Prophet or the seasonal-trend engine explicitly still trains only that engine",
+        "For the November-December category above, the forecast for the next season is within 10% of the last one, and the pull request reports which engine the sample data's all-products model and each category now use, with their accuracy before and after",
+        "Tests cover a series where the seasonal-trend engine wins, one where Prophet wins, and an explicit engine; the user guide's Train Model section says the engines are compared"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
+        "desktop/src/RetailForecast.Core/Models/ApiModels.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/TrainModelViewModel.cs",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "note": "Set aside on 2026-12-31: comparing the two engines does not fix the forecast it was written for, because the windows that choose the configuration are decided by months without sales, so Prophet is still chosen (see T049, which covers the cause). Back-testing the seasonal-trend engine beside Prophet, with each candidate naming its engine, is likely part of T049, and would add two candidates where the API and desktop tests expect four."
+    },
+    {
+      "id": "T049",
+      "status": "todo",
+      "title": "fix(forecast): stop over-forecasting categories that sell only a few months a year",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Confirmed on 2026-12-31: a category sold only from 1 November to 24 December, at the same level for four years (1,463 and 2,180 units in November and December 2024), is forecast at 2,041 and 3,066 units for November and December 2025 by automatic training (Prophet, multiplicative seasonality), about 40% more stock than last season, with a hold-out MAPE of 41%. The seasonal-trend engine trained on the same file forecasts 1,484 and 2,162, with a MAPE of 1.5%. Letting automatic training also back-test the seasonal-trend engine (T048) is not enough on its own: in the windows that choose the configuration, a window whose months all sold nothing falls back to sMAPE, which is 200% for any forecast above zero, so tiny off-season forecasts decide the choice; and the earliest window trains the seasonal-trend engine on 14 months, too few for its month-of-year terms. With both engines compared, Prophet is still chosen.",
+      "accept": [
+        "For the November-December category above, the forecast for the next season is within 10% of the last one, and the reported hold-out accuracy reflects it",
+        "Months without sales no longer decide which configuration is chosen: the error that compares configurations is on the same scale in every window, whether or not the window has months with sales",
+        "On the sample data, no model's accuracy drops by more than half a point, and the pull request lists each scope's engine, configuration and accuracy before and after",
+        "Tests cover a series sold only a few months a year, a steady seasonal series, and an explicitly chosen engine; the user guide's Train Model section matches"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
         "docs/user-guide.md"
       ],
       "dependsOn": []

@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Column headers in German, French, Spanish, Italian and Dutch are recognised by name, with or without accents, for
+  every field: for example `Datum;Menge;Umsatz;Warengruppe;Artikel` or `Fecha;Cantidad;Importe;Categoría;Producto`.
+  The app already read these files' dates and numbers, but only English header names, so without a GPT model a German
+  export with `Datum;Menge;Umsatz` was refused for having no units column, and categories named `Kategorie`,
+  `Warengruppe` or `Catégorie` were ignored, so no category could be trained. Prices, costs, weeks, years and stores
+  named in those languages, such as `Stückpreis`, `Prix` or `Filiale`, are never read as the units, and the foreign
+  names are matched whole, never by likeness, so English headers such as `Month` or `Section` are read as before.
 - Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
   dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
   `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook

@@ -23,6 +23,7 @@ import io
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
@@ -48,6 +49,9 @@ class FieldSpec:
     kind: str  # "date" | "number" | "text"
     synonyms: tuple[str, ...]
     description: str
+    # The usual names in German, French, Spanish, Italian and Dutch, without accents (see _header_text). They are
+    # matched whole or word by word, never by likeness, so that "Month" is not taken for "monto" (Spanish: amount).
+    translations: tuple[str, ...] = ()
 
 
 FIELD_SPECS: dict[str, FieldSpec] = {
@@ -74,6 +78,44 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "business date",
         ),
         "calendar date of the sale order or transaction",
+        translations=(
+            "datum",
+            "belegdatum",
+            "verkaufsdatum",
+            "buchungsdatum",
+            "rechnungsdatum",
+            "monat",
+            "woche",
+            "kalenderwoche",
+            "zeitraum",
+            "date de vente",
+            "date vente",
+            "date facture",
+            "mois",
+            "semaine",
+            "jour",
+            "fecha",
+            "fecha de venta",
+            "fecha venta",
+            "fecha factura",
+            "mes",
+            "semana",
+            "dia",
+            "periodo",
+            "data",
+            "data vendita",
+            "data di vendita",
+            "data fattura",
+            "mese",
+            "settimana",
+            "giorno",
+            "verkoopdatum",
+            "factuurdatum",
+            "boekdatum",
+            "maand",
+            "dag",
+            "periode",
+        ),
     ),
     "units": FieldSpec(
         "units",
@@ -101,6 +143,42 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "count",
         ),
         "number of units or items sold quantity",
+        translations=(
+            "menge",
+            "anzahl",
+            "stueck",
+            "stueckzahl",
+            "verkaufte menge",
+            "verkaufsmenge",
+            "absatz",
+            "absatzmenge",
+            "einheiten",
+            "quantite",
+            "quantite vendue",
+            "qte",
+            "qte vendue",
+            "unites",
+            "unites vendues",
+            "cantidad",
+            "cantidad vendida",
+            "unidades",
+            "unidades vendidas",
+            "piezas",
+            "quantita",
+            "quantita venduta",
+            "qta",
+            "unita",
+            "unita vendute",
+            "pezzi",
+            "pezzi venduti",
+            "aantal",
+            "aantal verkocht",
+            "verkocht aantal",
+            "hoeveelheid",
+            "stuks",
+            "eenheden",
+            "verkochte eenheden",
+        ),
     ),
     "revenue": FieldSpec(
         "revenue",
@@ -124,6 +202,37 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "sales usd",
         ),
         "total money amount revenue of the sale",
+        translations=(
+            "umsatz",
+            "nettoumsatz",
+            "bruttoumsatz",
+            "umsatz netto",
+            "umsatz brutto",
+            "erloes",
+            "erloese",
+            "betrag",
+            "gesamtbetrag",
+            "chiffre d affaires",
+            "montant",
+            "montant total",
+            "montant ht",
+            "montant ttc",
+            "recette",
+            "recettes",
+            "importe",
+            "importe total",
+            "facturacion",
+            "ingresos",
+            "monto",
+            "fatturato",
+            "importo",
+            "ricavi",
+            "incasso",
+            "omzet",
+            "bedrag",
+            "opbrengst",
+            "totaalbedrag",
+        ),
     ),
     "product": FieldSpec(
         "product",
@@ -145,6 +254,29 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "style",
         ),
         "name or code of the product item sold",
+        translations=(
+            "artikel",
+            "artikelname",
+            "artikelbezeichnung",
+            "bezeichnung",
+            "produkt",
+            "produktname",
+            "produit",
+            "nom du produit",
+            "designation",
+            "libelle",
+            "producto",
+            "nombre del producto",
+            "articulo",
+            "descripcion",
+            "prodotto",
+            "nome prodotto",
+            "articolo",
+            "descrizione",
+            "productnaam",
+            "artikelnaam",
+            "omschrijving",
+        ),
     ),
     "category": FieldSpec(
         "category",
@@ -166,6 +298,32 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "type",
         ),
         "product category or department",
+        translations=(
+            "kategorie",
+            "warengruppe",
+            "produktgruppe",
+            "artikelgruppe",
+            "sortiment",
+            "abteilung",
+            "categorie",
+            "categorie de produit",
+            "famille",
+            "famille de produits",
+            "categoria",
+            "categoria de producto",
+            "familia",
+            "departamento",
+            "seccion",
+            "categoria prodotto",
+            "famiglia",
+            "reparto",
+            "gruppo merceologico",
+            "productgroep",
+            "artikelgroep",
+            "afdeling",
+            "assortiment",
+            "productcategorie",
+        ),
     ),
     "notes": FieldSpec(
         "notes",
@@ -188,22 +346,96 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "store comment",
         ),
         "free text comment about promotions events or problems",
+        translations=(
+            "notiz",
+            "notizen",
+            "bemerkung",
+            "bemerkungen",
+            "kommentar",
+            "kommentare",
+            "hinweis",
+            "remarque",
+            "remarques",
+            "commentaire",
+            "commentaires",
+            "evenement",
+            "nota",
+            "notas",
+            "comentario",
+            "comentarios",
+            "observaciones",
+            "promocion",
+            "evento",
+            "eventos",
+            "commento",
+            "commenti",
+            "osservazioni",
+            "promozione",
+            "opmerking",
+            "opmerkingen",
+            "notitie",
+            "notities",
+            "commentaar",
+            "promotie",
+        ),
     ),
 }
 
 # "sales" alone is ambiguous: it is used for units when no explicit units column exists.
-AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales")
+AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales", "verkauf", "ventes", "ventas", "vendite", "verkoop")
+
+# Letters that do not come apart into a letter and an accent, and German's umlauts, written as German writes them
+# without: "Stück" is "Stueck".
+_UNACCENTED = str.maketrans(
+    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "ø": "o", "Ø": "O", "æ": "ae"}
+    | {"Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"}
+)
+
+
+def _header_text(header: str) -> str:
+    """A column name in plain lower-case words without accents, so that "Quantité" and "QUANTITE" read the same."""
+    decomposed = unicodedata.normalize("NFKD", str(header).translate(_UNACCENTED))
+    return normalize_text("".join(ch for ch in decomposed if not unicodedata.combining(ch)))
+
 
 # Words in a column's name that say it holds something other than the units sold, such as "Unit Price" or "Store".
 # A price or cost is never the units. The others are, when the name also says it is a quantity, as "Week Qty" does, or
 # ends in "sales", as "Store Sales" does ("Sales Week" holds week numbers).
-_MONEY_WORDS = {"price", "prices", "cost", "costs", "amount", "amounts"}
+_MONEY_WORDS = {
+    *("price", "prices", "cost", "costs", "amount", "amounts"),
+    *("preis", "preise", "kosten", "betrag", "prix", "cout", "couts", "montant", "precio", "precios", "coste"),
+    *("costes", "importe", "monto", "prezzo", "prezzi", "costo", "costi", "importo", "prijs", "prijzen", "bedrag"),
+}
+# German and Dutch join words: "Stückpreis" and "Verkoopprijs" are prices.
+_MONEY_ENDINGS = ("preis", "preise", "kosten", "betrag", "prijs", "prijzen")
+# When, in German, French, Spanish, Italian and Dutch.
+_PERIOD_WORDS = {
+    *("datum", "fecha", "jour", "jours", "dia", "dias", "giorno", "giorni", "dag", "dagen"),
+    *("woche", "wochen", "kalenderwoche", "kw", "semaine", "semaines", "semana", "semanas", "settimana", "settimane"),
+    *("weken", "monat", "monate", "mois", "mes", "meses", "mese", "mesi", "maand", "maanden", "quartal"),
+    *("trimestre", "trimestres", "kwartaal", "jahr", "jahre", "annee", "annees", "ano", "anos", "anno", "anni"),
+    *("jaar", "jaren"),
+}
+# Shops and branches, in the same languages.
+_STORE_WORDS = {
+    *("filiale", "filialen", "laden", "geschaeft", "markt", "magasin", "magasins", "boutique", "tienda", "tiendas"),
+    *("sucursal", "sucursales", "negozio", "negozi", "punto", "winkel", "winkels", "filiaal", "vestiging"),
+}
 _NOT_UNITS_WORDS = {
     *("date", "dates", "day", "days", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
     *("year", "years", "yr", "store", "stores", "shop", "shops", "branch", "branches"),
     *("id", "ids", "code", "codes", "sku", "skus", "upc", "ean", "gtin", "barcode", "barcodes", "plu"),
+    *_PERIOD_WORDS,
+    *_STORE_WORDS,
 }
-_QUANTITY_WORDS = {"units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"}
+_QUANTITY_WORDS = {
+    *("units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"),
+    *("menge", "anzahl", "stueck", "stueckzahl", "absatz", "absatzmenge", "verkaufsmenge", "einheiten", "verkauft"),
+    *("verkaufte", "quantite", "quantites", "qte", "unites", "vendu", "vendue", "vendus", "vendues", "cantidad"),
+    *("cantidades", "unidades", "piezas", "vendido", "vendida", "vendidos", "vendidas", "quantita", "qta", "unita"),
+    *("pezzi", "venduto", "venduta", "venduti", "vendute", "aantal", "hoeveelheid", "stuks", "eenheden", "verkocht"),
+    *("verkochte",),
+}
 
 # Words in a column's name that say where, when or with whom a sale was made, such as "Store", "Week No" or "Supplier
 # Name": no field the app reads. The language model gives every header to the field whose description is closest, so
@@ -214,8 +446,14 @@ _ELSEWHERE_WORDS = {
     *("day", "days", "weekday", "weekdays", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
     *("year", "years", "yr", "fiscal"),
     *("supplier", "suppliers", "vendor", "vendors", "customer", "customers", "client", "clients"),
+    *_PERIOD_WORDS,
+    *_STORE_WORDS,
+    *("gebiet", "regione", "regio", "land", "pays", "pais", "paese", "stadt", "ville", "ciudad", "citta", "stad"),
+    *("lieferant", "lieferanten", "fournisseur", "fournisseurs", "proveedor", "proveedores", "fornitore"),
+    *("fornitori", "leverancier", "leveranciers", "kunde", "kunden", "cliente", "clientes", "clienti", "klant"),
+    *("klanten",),
 }
-_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key"}
+_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key", "nummer", "numero", "nom", "naam"}
 
 DATE_FORMATS = (
     "%Y-%m-%d",
@@ -952,16 +1190,17 @@ def numeric_parse_rate(series: pd.Series) -> float:
 
 
 def _header_score(header: str, spec: FieldSpec) -> float:
-    norm = normalize_text(header)
+    norm = _header_text(header)
     if not norm:
         return 0.0
     synonyms = [normalize_text(s) for s in spec.synonyms]
-    if norm in synonyms:
+    if norm in synonyms or norm in spec.translations:
         return 1.0
     tokens = set(norm.split())
     best = 0.0
     for syn in synonyms:
         best = max(best, difflib.SequenceMatcher(None, norm, syn).ratio())
+    for syn in (*synonyms, *spec.translations):
         syn_tokens = set(syn.split())
         if syn_tokens and syn_tokens <= tokens:
             best = max(best, 0.86 if len(syn_tokens) > 1 else 0.82)
@@ -1024,7 +1263,7 @@ def detect_column_mapping(
         for col in columns:
             if (
                 col not in used
-                and normalize_text(col) in AMBIGUOUS_UNITS_HEADERS
+                and _header_text(col) in AMBIGUOUS_UNITS_HEADERS
                 and numeric_parse_rate(frame[col]) >= 0.8
             ):
                 mapping["units"], methods["units"] = col, "synonym"
@@ -1120,21 +1359,26 @@ class _ContentFallback:
 
 def _name_words(column: str) -> list[str]:
     """The words of a column's name, with "UnitPrice" read as "Unit Price"."""
-    return normalize_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", column)).split()
+    return _header_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(column))).split()
 
 
 def _may_be(fld: str, column: str) -> bool:
-    """False for a column whose name says it is not the units sold, such as "Unit Price", "Store" or "Week".
+    """False for a column whose name says it is not *fld*, such as "Unit Price", "Store" or "Week" for the units.
 
     Such a column holds numbers, so it would otherwise be taken for the units by its contents, or by the "unit" in its
-    name, and a model would be trained on prices, store numbers or week numbers.
+    name, and a model would be trained on prices, store numbers or week numbers. A column named for the sales, such
+    as "Ventas", is not the category, the product or the notes.
     """
+    if FIELD_SPECS[fld].kind == "text":
+        # A column named for the sales holds numbers, even when its name looks like "events", as "Ventas" does.
+        return _header_text(column) not in AMBIGUOUS_UNITS_HEADERS
     if fld != "units":
         return True
     names = _name_words(column)
     words = set(names)
     quantity = bool(words & _QUANTITY_WORDS) or names[-1:] == ["sales"]
-    return not (words & _MONEY_WORDS or (words & _NOT_UNITS_WORDS and not quantity))
+    money = words & _MONEY_WORDS or any(word.endswith(_MONEY_ENDINGS) for word in words)
+    return not (money or (words & _NOT_UNITS_WORDS and not quantity))
 
 
 def _names_elsewhere(column: str) -> bool:
