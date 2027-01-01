@@ -98,7 +98,8 @@ monthly data, and other files are read as month/day/year (day/month/year when th
 say which order was used. Dates written as `2024-03-31` are never ambiguous.
 
 Rows that cannot be read, such as a missing or invalid date or a non-numeric quantity, are skipped and counted in the
-upload's warnings. So are quantities that cannot be real: `inf`, `Infinity`, and numbers too large to fit, such as
+upload's warnings; for a quantity that is empty or cannot be read, the warning names each row's line and what it holds.
+So are quantities that cannot be real: `inf`, `Infinity`, and numbers too large to fit, such as
 `1e400` or anything above a billion billion (1e18). A revenue value like that is left empty, and the row is kept. A
 comma inside text that is not in quotes is handled when its place is clear, for example in a note at the end of the
 row. Otherwise the row is skipped and the warning names its line (its row, in a workbook). A few rows dated a year or more away
@@ -111,7 +112,9 @@ can be up to 50 MB.
 **A month with no rows at all** between the first and the last date counts as a month in which nothing was sold, for
 training and in the charts. A missed export usually causes it, so the upload's warnings name such months. If rows are
 missing, add them and upload the file again; if the store really sold nothing that month, the warning can be ignored.
-Months in which only some categories sold nothing are normal and are not named.
+Months in which only some categories sold nothing are normal and are not named. A month whose rows are all skipped
+because their quantities are empty or cannot be read counts as a month with no sales too, but its rows are in the file,
+so the warnings name it apart, with the line of its first row: fill in the quantities and upload the file again.
 
 **A category that stopped selling** before the end of the file, such as a discontinued product line, is trained up to
 the file's last month all the same: the months after its last sale count as months in which it sold nothing, so its
@@ -153,7 +156,8 @@ another one. Select a dataset to see what preprocessing found:
 
 The line under the file name says which model preprocessed the file: GPT-2, a GPT model such as `gpt-oss:20b`, or
 only the keyword rules.
-- **Warnings:** rows that were skipped and why, and a first or last month that looks unfinished.
+- **Warnings:** rows that were skipped and why, months with no sales because they have no rows or no readable
+  quantities, and a first or last month that looks unfinished.
 
 **Set as active** chooses the dataset used by the Train Model and Generate Forecast pages. **Delete** removes the
 dataset together with its models and forecasts.

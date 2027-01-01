@@ -117,7 +117,10 @@ def test_rows_with_infinite_units_are_skipped_with_the_usual_warning():
     assert parsed.frame["units"].tolist() == [10.0] * 10 + [5.0]
     assert parsed.frame["revenue"].iloc[0] == 20.0 and pd.isna(parsed.frame["revenue"].iloc[-1])
     assert parsed.rejected_rows == 2
-    assert "2 row(s) skipped because units were missing, not numeric or impossibly large." in parsed.warnings
+    assert (
+        "2 row(s) skipped because units were missing, not numeric or impossibly large: 'inf' (line 12), '1e400' "
+        "(line 13)." in parsed.warnings
+    )
 
 
 def test_german_file_reads_dots_as_thousands():
@@ -858,6 +861,76 @@ def test_several_months_with_no_rows_are_named_as_stretches():
     assert warning.startswith("13 month(s) between")
     assert "no sales: November 2020, January to February 2021, November 2021, " in warning
     assert "November 2022 and 4 more. " in warning
+
+
+def _monthly_csv_with(units: dict[int, str]) -> bytes:
+    """One row per month of MONTHS, with the units of the rows at the given positions written as given."""
+    rows = [f"{d:%Y-%m-%d},{units.get(i, 100 + i)}" for i, d in enumerate(MONTHS)]
+    return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
+
+
+def _daily_csv_with(days, units: dict[int, str]) -> bytes:
+    """One row per day, with the units of the rows at the given positions written as given."""
+    rows = [f"{d:%Y-%m-%d},{units.get(i, 100 + i % 7)}" for i, d in enumerate(days)]
+    return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
+
+
+def _unread_months_warning(parsed):
+    found = [w for w in parsed.warnings if "none whose units could be read" in w]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def test_a_month_whose_only_row_has_no_units_is_named_with_its_line():
+    parsed = parse_sales_csv(_monthly_csv_with({5: ""}))  # June 2023, on line 7, has an empty units cell
+    assert parsed.rejected_rows == 1
+    assert (
+        "1 row(s) skipped because units were missing, not numeric or impossibly large: an empty cell (line 7)."
+        in parsed.warnings
+    )
+    assert _empty_months_warning(parsed) is None  # June has a row: it is not missing from the file
+    assert _unread_months_warning(parsed) == (
+        "1 month(s) have rows, but none whose units could be read, so they count as months with no sales: June 2023 "
+        "(line 7). Fill in the units and upload the file again."
+    )
+
+
+def test_a_month_that_keeps_a_readable_row_is_not_named():
+    days = DAYS[(DAYS >= "2023-01-01") & (DAYS < "2023-07-01")]
+    parsed = parse_sales_csv(_daily_csv_with(days, {40: "n/a"}))
+    assert parsed.rejected_rows == 1
+    assert (
+        "1 row(s) skipped because units were missing, not numeric or impossibly large: 'n/a' (line 42)."
+        in parsed.warnings
+    )
+    assert _unread_months_warning(parsed) is None and _empty_months_warning(parsed) is None
+
+
+def test_months_without_rows_and_months_without_readable_units_are_named_apart():
+    rows = _monthly_csv_with({5: "n/a", 9: "-", 10: "?"}).decode().splitlines(keepends=True)
+    del rows[3]  # March 2023 has no row at all
+    parsed = parse_sales_csv("".join(rows).encode())
+    assert parsed.rejected_rows == 3
+    assert _empty_months_warning(parsed).startswith(
+        "1 month(s) between the first and the last date have no rows at all, so they count as months with no sales: "
+        "March 2023. "
+    )
+    assert _unread_months_warning(parsed).startswith(
+        "3 month(s) have rows, but none whose units could be read, so they count as months with no sales: June 2023 "
+        "(line 6), October 2023 (line 10) and November 2023 (line 11). "
+    )
+
+
+def test_a_month_of_daily_rows_without_readable_units_names_its_first_line():
+    days = DAYS[(DAYS >= "2023-01-01") & (DAYS < "2023-07-01")]
+    march = {i: "x" for i, d in enumerate(days) if d.month == 3}
+    parsed = parse_sales_csv(_daily_csv_with(days, march))
+    assert parsed.rejected_rows == 31
+    assert (
+        "impossibly large: 'x' (line 61), 'x' (line 62), 'x' (line 63), 'x' (line 64), 'x' (line 65) and 26 more."
+        in (" ".join(parsed.warnings))
+    )
+    assert "months with no sales: March 2023 (line 61 and 30 more). " in _unread_months_warning(parsed)
 
 
 def test_months_without_sales_in_one_category_only_do_not_warn():

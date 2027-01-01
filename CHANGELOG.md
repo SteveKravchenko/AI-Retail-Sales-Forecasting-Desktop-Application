@@ -40,6 +40,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The upload's warnings name the rows skipped because their quantity is empty or cannot be read, with each row's line
+  and what it holds, as they already did for rows dated in the future. A month whose rows were all skipped this way is
+  no longer said to have "no rows at all": a monthly file with an empty quantity for June sent the buyer looking for a
+  June row that was in the file. Such months are now named apart, with the line of their first row, and the warning
+  says they count as months with no sales until the quantities are filled in.
 - A category that stopped selling is no longer forecast as if it still sold. Its model used to be trained only up to
   its own last sale, so in a file running to December 2024 whose category last sold in June 2023, the forecast for
   January to March 2025 was over 6,300 units a month, with no warning. The months after its last sale, up to the

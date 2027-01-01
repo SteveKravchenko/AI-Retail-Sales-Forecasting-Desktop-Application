@@ -823,11 +823,61 @@ def _first_of(month: int) -> pd.Timestamp:
     return pd.Timestamp(year=month // 12, month=month % 12 + 1, day=1)
 
 
-def months_without_rows(dates: pd.Series) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-    """The months between the first and the last date that no row is dated in, as runs of (first month, last month)."""
-    months = np.unique((dates.dt.year * 12 + dates.dt.month - 1).to_numpy())
-    gaps = np.flatnonzero(np.diff(months) > 1)
-    return [(_first_of(int(months[i]) + 1), _first_of(int(months[i + 1]) - 1)) for i in gaps]
+def _month_numbers(dates: pd.Series) -> pd.Series:
+    """Each date's month, counted as year * 12 + month - 1."""
+    return dates.dt.year * 12 + dates.dt.month - 1
+
+
+def months_without_rows(
+    dates: pd.Series, besides: frozenset[int] = frozenset()
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """The months between the first and the last date that no row is dated in, as runs of (first month, last month).
+
+    Months in *besides*, counted as ``_month_numbers`` counts them, are left out.
+    """
+    months = set(np.unique(_month_numbers(dates).to_numpy()).tolist())
+    runs: list[list[int]] = []
+    for month in range(min(months), max(months) + 1):
+        if month in months or month in besides:
+            continue
+        if runs and runs[-1][1] == month - 1:
+            runs[-1][1] = month
+        else:
+            runs.append([month, month])
+    return [(_first_of(first), _first_of(last)) for first, last in runs]
+
+
+def unread_months(kept: pd.Series, unread: pd.Series) -> pd.Series:
+    """The rows of *unread* whose month lies between the first and the last *kept* date and has no kept row, by month.
+
+    *unread* holds the dates of rows skipped because their units could not be read. Such a month still counts as a
+    month with no sales, but its rows are in the file, so it is not missing from it.
+    """
+    months = _month_numbers(kept).unique()
+    numbers = _month_numbers(unread)
+    return numbers[numbers.between(months.min(), months.max()) & ~numbers.isin(months)]
+
+
+def _and_list(names: list[str], shown: int = 5) -> str:
+    if len(names) > shown:
+        names = [*names[:shown], f"{len(names) - shown} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def unread_months_warning(months: pd.Series, lines: list[int], place: str = "line") -> str:
+    """Say which months count as months with no sales only because none of their units could be read.
+
+    *months* is ``unread_months``' result, and *lines* the line (or workbook row) of each row of the file.
+    """
+    named = []
+    for month, rows in months.groupby(months, sort=True):
+        first = min(lines[i] for i in rows.index)
+        more = f" and {len(rows) - 1} more" if len(rows) > 1 else ""
+        named.append(f"{_first_of(int(month)):%B %Y} ({place} {first}{more})")
+    return (
+        f"{len(named)} month(s) have rows, but none whose units could be read, so they count as months with no sales: "
+        f"{_and_list(named)}. Fill in the units and upload the file again."
+    )
 
 
 def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
@@ -836,16 +886,16 @@ def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
     return f"{first:%B} to {last:%B %Y}" if first.year == last.year else f"{first:%B %Y} to {last:%B %Y}"
 
 
-def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
-    """Say which months have no rows at all, because they are trained on as months in which nothing was sold."""
-    runs = months_without_rows(dates)
+def empty_months_warning(dates: pd.Series, besides: frozenset[int] = frozenset(), shown: int = 5) -> str | None:
+    """Say which months have no rows at all, because they are trained on as months in which nothing was sold.
+
+    Months in *besides* have rows that were skipped, and are named by ``unread_months_warning`` instead.
+    """
+    runs = months_without_rows(dates, besides)
     if not runs:
         return None
     count = sum((last.year - first.year) * 12 + last.month - first.month + 1 for first, last in runs)
-    named = [_month_span(first, last) for first, last in runs[:shown]]
-    if len(runs) > shown:
-        named.append(f"{len(runs) - shown} more")
-    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    listed = _and_list([_month_span(first, last) for first, last in runs], shown)
     return (
         f"{count} month(s) between the first and the last date have no rows at all, so they count as months with no "
         f"sales: {listed}. If rows are missing from the file, add them and upload it again; if nothing was sold in "
@@ -1269,11 +1319,15 @@ def parse_sales_csv(
     bad_units = clean["units"].isna()
     if bad_date.any():
         warnings.append(f"{int(bad_date.sum())} row(s) skipped because the date could not be parsed.")
-    if (bad_units & ~bad_date).any():
+    unreadable = bad_units & ~bad_date
+    if unreadable.any():
+        written_units = raw[mapping["units"]][unreadable].astype(str).str.strip()
+        shown = written_units.map(lambda value: f"'{value}'" if value else "an empty cell")
         warnings.append(
-            f"{int((bad_units & ~bad_date).sum())} row(s) skipped because units were missing, not numeric or "
-            "impossibly large."
+            f"{int(unreadable.sum())} row(s) skipped because units were missing, not numeric or impossibly large: "
+            f"{_where(table, shown, clean.index[unreadable])}."
         )
+    unread = clean.loc[unreadable, "date"]
     clean = clean.loc[~(bad_date | bad_units)].copy()
     negative = int((clean["units"] < 0).sum())
     if negative:
@@ -1307,7 +1361,10 @@ def parse_sales_csv(
         clean = clean.loc[~stray]
     if step := months_apart(clean["date"]):
         raise CsvValidationError(cadence_error(clean["date"], step))
-    if empty := empty_months_warning(clean["date"]):
+    lost = unread_months(clean["date"], unread)
+    if len(lost):
+        warnings.append(unread_months_warning(lost, table.lines, "row" if table.sheet else "line"))
+    if empty := empty_months_warning(clean["date"], frozenset(lost.tolist())):
         warnings.append(empty)
 
     clean = clean.sort_values("date", kind="stable").reset_index(drop=True)
