@@ -131,6 +131,70 @@ def test_german_file_reads_dots_as_thousands():
     assert parsed.warnings == []
 
 
+# Exports from tills, shop systems and ERPs in the languages whose dates and numbers the app reads, as
+# (date, units, revenue, category, product) headers.
+EUROPEAN_HEADERS = {
+    "German": ("Datum", "Menge", "Umsatz", "Kategorie", "Artikel"),
+    "German ERP": ("Belegdatum", "Verkaufte Menge", "Erlös", "Warengruppe", "Artikelbezeichnung"),
+    "German till": ("Verkaufsdatum", "Stückzahl", "Umsatz (€)", "Produktgruppe", "Bezeichnung"),
+    "French": ("Date", "Quantité", "Chiffre d'affaires", "Catégorie", "Produit"),
+    "French shop": ("Date de vente", "Qté vendue", "Montant", "Famille", "Désignation"),
+    "Spanish": ("Fecha", "Cantidad", "Importe", "Categoría", "Producto"),
+    "Spanish shop": ("Fecha de venta", "Unidades vendidas", "Importe total", "Familia", "Descripción"),
+    "Italian": ("Data", "Quantità", "Fatturato", "Categoria", "Prodotto"),
+    "Italian shop": ("Data vendita", "Pezzi venduti", "Importo", "Reparto", "Articolo"),
+    "Dutch": ("Datum", "Aantal", "Omzet", "Categorie", "Artikel"),
+    "Dutch shop": ("Verkoopdatum", "Aantal verkocht", "Bedrag", "Productgroep", "Omschrijving"),
+    "capitals without accents": ("DATUM", "QUANTITE", "CHIFFRE D AFFAIRES", "CATEGORIE", "PRODUIT"),
+}
+FIELDS = ("date", "units", "revenue", "category", "product")
+
+
+def _european_csv(headers, days=pd.date_range("2024-01-01", "2024-06-30")) -> bytes:
+    rows = [f"{d:%d.%m.%Y};{10 + i % 5};{(10 + i % 5) * 3},50;Obst;Äpfel {i % 3}" for i, d in enumerate(days)]
+    return (";".join(headers) + "\n" + "\n".join(rows) + "\n").encode()
+
+
+@pytest.mark.parametrize("headers", EUROPEAN_HEADERS.values(), ids=EUROPEAN_HEADERS.keys())
+def test_headers_in_other_european_languages_are_found_by_name(headers, lexicon_preprocessor):
+    for preprocessor in (None, lexicon_preprocessor):
+        parsed = parse_sales_csv(_european_csv(headers), preprocessor)
+        assert parsed.column_mapping == dict(zip(FIELDS, headers, strict=True))
+        assert set(parsed.mapping_methods.values()) <= {"synonym", "fuzzy"}
+        assert parsed.frame["units"].sum() == sum(10 + i % 5 for i in range(182))
+        assert parsed.frame["category"].unique().tolist() == ["Obst"]
+
+
+PRICES = ["Preis", "Stückpreis", "Verkaufspreis", "Einkaufspreis", "Kosten", "Prix", "Prix unitaire", "Coût"]
+PRICES += ["Precio", "Precio unitario", "Coste", "Prezzo", "Prezzo unitario", "Costo", "Prijs", "Verkoopprijs"]
+
+
+@pytest.mark.parametrize("price", PRICES)
+def test_a_price_named_in_another_language_is_never_the_units_or_the_revenue(price, lexicon_preprocessor):
+    for preprocessor in (None, lexicon_preprocessor):
+        with_units = parse_sales_csv(_european_csv(("Datum", "Menge", price, "Kategorie", "Artikel")), preprocessor)
+        assert with_units.column_mapping["units"] == "Menge"
+        assert "revenue" not in with_units.column_mapping
+        with pytest.raises(CsvValidationError, match="Could not find a units sold / quantity column"):
+            parse_sales_csv(f"Datum;{price}\n01.01.2024;2,50\n02.01.2024;3,10\n".encode(), preprocessor)
+
+
+@pytest.mark.parametrize("header", ["Ventas", "Ventes", "Vendite", "Verkauf", "Verkoop"])
+def test_sales_in_another_language_are_the_units_only_when_no_column_says_units(header):
+    alone = parse_sales_csv(f"Fecha;{header}\n01.01.2024;12\n02.01.2024;13\n".encode())
+    assert alone.column_mapping == {"date": "Fecha", "units": header}
+    beside = parse_sales_csv(_european_csv(("Fecha", "Cantidad", header, "Familia", "Producto")))
+    assert beside.column_mapping["units"] == "Cantidad" and "revenue" not in beside.column_mapping
+
+
+@pytest.mark.parametrize(
+    "column", ["Filiale", "Woche", "Kalenderwoche", "Jahr", "Semaine", "Magasin", "Semana", "Tienda"]
+)
+def test_a_store_or_week_named_in_another_language_is_never_the_units(column):
+    with pytest.raises(CsvValidationError, match="Could not find a units sold / quantity column"):
+        parse_sales_csv(f"Datum;{column}\n01.01.2024;12\n08.01.2024;13\n".encode())
+
+
 def test_german_file_without_decimals_is_settled_by_delimiter_and_dates():
     data = b"Datum;Menge\n01.01.2024;1.250\n02.01.2024;980\n03.01.2024;1.020\n"
     parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge"})
