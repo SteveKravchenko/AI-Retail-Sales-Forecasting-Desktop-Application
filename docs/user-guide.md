@@ -113,6 +113,12 @@ training and in the charts. A missed export usually causes it, so the upload's w
 missing, add them and upload the file again; if the store really sold nothing that month, the warning can be ignored.
 Months in which only some categories sold nothing are normal and are not named.
 
+**A category that stopped selling** before the end of the file, such as a discontinued product line, is trained up to
+the file's last month all the same: the months after its last sale count as months in which it sold nothing, so its
+forecast shows that it stopped instead of carrying on at its old level. Training warns which month it last sold in and
+how many months without sales follow, and forecasts show those months in their history with no sales. A category that
+started selling after the file's first month is trained from its first sale.
+
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
 sales are still stored, and the dataset's date range includes them. Forecasts leave the month out of their history and

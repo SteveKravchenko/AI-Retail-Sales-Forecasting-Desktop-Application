@@ -36,6 +36,32 @@ def load_history(session: Session, dataset_id: int, scope: str) -> pd.DataFrame:
     return frame
 
 
+def _until_last_month(history: pd.DataFrame, last_month: pd.Timestamp, scope: str) -> tuple[pd.DataFrame, str | None]:
+    """Extend a category that stopped selling to the last month the whole file is trained on.
+
+    A category's monthly sales end with its own last sale, so the months after it, in which it sold nothing, would
+    never be seen and its forecast would carry on as if it still sold. They count as months with no sales, as the
+    months without rows between its first and last sale already do.
+    """
+    if history.empty or history["ds"].max() >= last_month:
+        return history, None
+    last_sale = history["ds"].max()
+    silent = pd.date_range(last_sale, last_month, freq="MS")[1:]
+    no_sales = pd.DataFrame({"ds": silent, "y": 0.0, "promo_intensity": 0.0, "disruption_intensity": 0.0})
+    if len(silent) == 1:
+        after, those = f"{last_month:%B %Y}, the month after it, is trained as a month", "that month"
+    else:
+        after, those = (
+            f"the {len(silent)} months after it, up to {last_month:%B %Y}, are trained as months",
+            "those months",
+        )
+    warning = (
+        f"Category '{scope}' last sold in {last_sale:%B %Y}, so {after} with no sales. If it still sells, check that "
+        f"the file holds its sales for {those}."
+    )
+    return pd.concat([history, no_sales], ignore_index=True), warning
+
+
 def train_model(
     session: Session,
     request: TrainRequest,
@@ -56,6 +82,10 @@ def train_model(
     if unfinished is not None and history["ds"].max() >= unfinished.month:
         history = history[history["ds"] <= unfinished.previous_month]
         warnings.append(str(unfinished))
+    last_month = unfinished.previous_month if unfinished is not None else forecasting.month_start(max(dates))
+    history, stopped = _until_last_month(history, last_month, request.scope)
+    if stopped:
+        warnings.append(stopped)
     use_llm = llm_default if request.use_llm_features is None else request.use_llm_features
     options = forecasting.TrainingOptions(
         use_llm_features=use_llm,
