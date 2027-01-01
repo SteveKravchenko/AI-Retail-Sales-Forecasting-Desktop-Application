@@ -960,7 +960,7 @@
     },
     {
       "id": "T046",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): name the lines skipped for unreadable units and do not call their month empty",
       "area": "ingest",
       "priority": 2,
@@ -977,7 +977,8 @@
         "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
     },
     {
       "id": "T047",

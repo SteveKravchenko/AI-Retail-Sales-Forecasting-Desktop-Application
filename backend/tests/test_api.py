@@ -224,7 +224,10 @@ def test_infinite_and_impossible_numbers_do_not_reach_the_database(client):
     assert response.status_code == 201, response.text
     uploaded = response.json()
     assert uploaded["total_units"] == 3670.0 and uploaded["rejected_rows"] == 4
-    assert "4 row(s) skipped because units were missing, not numeric or impossibly large." in uploaded["warnings"]
+    assert (
+        "4 row(s) skipped because units were missing, not numeric or impossibly large: 'inf' (line 368), "
+        "'-Infinity' (line 369), '1e400' (line 370), '1e39' (line 371)." in uploaded["warnings"]
+    )
     march = client.get(f"/api/v1/datasets/{uploaded['id']}/monthly").json()["points"][2]
     assert march["units"] == 320.0
     model = client.post("/api/v1/models/train", json={"dataset_id": uploaded["id"], "engine": "seasonal_trend"})
