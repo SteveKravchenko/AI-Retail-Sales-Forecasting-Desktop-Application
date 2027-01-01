@@ -613,6 +613,69 @@ def test_unfinished_first_month_is_judged_for_the_whole_file_not_per_category(cl
     assert any("December 2022 is left out of training" in w for w in garden_model["warnings"])
 
 
+STEADY = sales_csv(pd.date_range("2022-01-01", "2024-12-31"), "Steady")
+STOPPED = sales_csv(
+    pd.date_range("2022-01-01", "2023-06-30"), "Stopped"
+)  # 3,000 to 5,000 units a month until June 2023
+
+
+@pytest.mark.parametrize("engine", ["seasonal_trend", "prophet"])
+def test_a_category_that_stopped_selling_is_trained_on_the_months_it_sold_nothing(client, engine):
+    uploaded, model = train_on(client, [STEADY, STOPPED], scope="Stopped", engine=engine)
+    assert model["training_start"] == "2022-01-01" and model["training_end"] == "2024-12-01"
+    assert model["training_months"] == 36
+    assert [w for w in model["warnings"] if "last sold" in w] == [
+        "Category 'Stopped' last sold in June 2023, so the 18 months after it, up to December 2024, are trained as "
+        "months with no sales. If it still sells, check that the file holds its sales for those months."
+    ]
+    assert not any("last sold" in w for w in uploaded["warnings"])
+
+    forecast = forecast_from(client, model, "2025-01")
+    assert all(p["predicted"] < 300 for p in forecast["points"])  # not the 5,000 a month it sold in its last months
+    # The chart's history holds the months without sales, instead of jumping from June 2023 to the forecast.
+    assert [h["month"] for h in forecast["history"]] == [f"2024-{m:02d}-01" for m in range(1, 13)]
+    assert all(h["units"] == 0 for h in forecast["history"])
+
+    back_dated = forecast_from(client, model, "2024-11")
+    assert [p["actual"] for p in back_dated["points"]] == [0, 0, None]
+    assert client.get(f"/api/v1/forecasts/{back_dated['id']}").json()["points"] == back_dated["points"]
+    export = client.get(f"/api/v1/forecasts/{back_dated['id']}/export.csv").text.splitlines()
+    assert [line.split(",")[-1] for line in export[1:]] == ["0", "0", ""]
+
+
+def test_a_category_that_sells_to_the_end_or_started_late_is_trained_on_its_own_months(client):
+    late = sales_csv(pd.date_range("2023-07-01", "2024-12-31"), "Late")
+    _, steady = train_on(client, [STEADY, STOPPED, late], scope="Steady")
+    _, expected = train_on(client, [STEADY], scope="Steady")
+    assert steady["training_start"] == "2022-01-01" and steady["training_end"] == "2024-12-01"
+    assert steady["metrics"] == expected["metrics"]
+
+    _, started_late = train_on(client, [STEADY, STOPPED, late], scope="Late")
+    assert started_late["training_start"] == "2023-07-01" and started_late["training_end"] == "2024-12-01"
+    assert started_late["training_months"] == 18
+    for model in (steady, started_late):
+        assert not any("last sold" in w for w in model["warnings"])
+
+
+def test_a_category_that_stopped_a_month_before_the_end_is_named_with_that_month(client):
+    stopped = sales_csv(pd.date_range("2022-01-01", "2024-11-30"), "Stopped")
+    _, model = train_on(client, [STEADY, stopped], scope="Stopped")
+    assert model["training_end"] == "2024-12-01"
+    assert [w for w in model["warnings"] if "last sold" in w] == [
+        "Category 'Stopped' last sold in November 2024, so December 2024, the month after it, is trained as a month "
+        "with no sales. If it still sells, check that the file holds its sales for that month."
+    ]
+
+
+def test_a_stopped_category_is_not_trained_on_an_unfinished_last_month(client):
+    unfinished = sales_csv(pd.date_range("2025-01-01", "2025-01-05"), "Steady")
+    uploaded, model = train_on(client, [STEADY, STOPPED, unfinished], scope="Stopped")
+    assert any("January 2025 is left out of training" in w for w in uploaded["warnings"])
+    assert model["training_end"] == "2024-12-01" and model["training_months"] == 36
+    assert any("the 18 months after it, up to December 2024" in w for w in model["warnings"])
+    assert not any("January 2025" in w for w in model["warnings"])  # nothing of the category was left out
+
+
 def test_too_little_history_mentions_the_first_month_left_out(client):
     uploaded, _ = train_on(client, [sales_csv(pd.date_range("2024-01-25", "2024-06-30"))])
     assert uploaded["month_count"] == 6

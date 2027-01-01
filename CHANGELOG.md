@@ -40,6 +40,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A category that stopped selling is no longer forecast as if it still sold. Its model used to be trained only up to
+  its own last sale, so in a file running to December 2024 whose category last sold in June 2023, the forecast for
+  January to March 2025 was over 6,300 units a month, with no warning. The months after its last sale, up to the
+  file's last trained month, now count as months with no sales, as the months without rows between its first and last
+  sale already did: the forecast is 0, training warns which month the category last sold in and how many months
+  without sales follow, and the forecast's history and actual sales show those months with no sales. A category that
+  sells to the end of the file, or started selling late, is trained as before.
 - Prediction intervals hold the actual sales about as often as they say. They came from how closely the model fit the
   months it was trained on, which is far closer than it forecasts: in rolling back-tests on the sample data, the 80%
   interval held the actual sales in about a quarter of the months for all products and in at most 69% for any

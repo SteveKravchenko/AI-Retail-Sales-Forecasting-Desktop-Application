@@ -937,7 +937,7 @@
     },
     {
       "id": "T045",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): forecast a category that stopped selling from the months it sold nothing",
       "area": "forecast",
       "priority": 1,
@@ -953,6 +953,49 @@
       "files": [
         "backend/app/services/model_service.py",
         "backend/tests/test_api.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
+    },
+    {
+      "id": "T046",
+      "status": "todo",
+      "title": "fix(ingest): name the lines skipped for unreadable units and do not call their month empty",
+      "area": "ingest",
+      "priority": 2,
+      "risk": "low",
+      "why": "Rows whose units are blank or unreadable are skipped with only a count ('1 row(s) skipped because units were missing, not numeric or impossibly large'), unlike future-dated or stray rows, whose lines are named. When every row of a month is skipped this way, the month is trained as a month with no sales and the upload says it has 'no rows at all'. Confirmed on 2026-12-31: a monthly file whose June 2024 row has an empty units cell uploads with both warnings, so the buyer looks for a missing June row that is in the file, while the model learns a collapse to zero in June.",
+      "accept": [
+        "The warning about rows skipped for their units names their lines and values, as the warnings about future-dated rows do",
+        "A month whose rows were all skipped for unreadable units is named as such, with its lines, instead of as a month with no rows, and the warning says it counts as a month with no sales until the units are filled in",
+        "Months that really have no rows are still named as before, and a month that keeps at least one readable row is not named",
+        "Tests cover a blank units cell in a monthly file, unreadable units in one of several rows of a month, and a file with both kinds of month; the user guide's warnings list matches"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T047",
+      "status": "todo",
+      "title": "feat(ingest): recognise German, French, Spanish, Italian and Dutch column headers",
+      "area": "ingest",
+      "priority": 2,
+      "risk": "low",
+      "why": "The header names the app knows are English only, although it already reads day-first dates and European numbers. Without a GPT model, a file's columns are then found only by their contents, which cannot tell two number columns apart. Confirmed on 2026-12-31: a German export with the headers Datum;Menge;Umsatz is refused with 'Could not find a units sold / quantity column', and the category columns Kategorie, Warengruppe, Catégorie and Kategoria are ignored, so no category can be trained.",
+      "accept": [
+        "Files headed in German, French, Spanish, Italian or Dutch, such as Datum/Menge/Umsatz/Kategorie/Artikel, Date/Quantité/Chiffre d'affaires/Catégorie/Produit, Fecha/Cantidad/Importe/Categoría/Producto, Data/Quantità/Fatturato/Categoria/Prodotto and Datum/Aantal/Omzet/Categorie/Artikel, are read with every column found by its name, with or without accents",
+        "A price or cost column in those languages, such as Preis, Prix, Precio, Prezzo or Prijs, is never read as the units or the revenue",
+        "English headers are found as before, and the existing tests still pass",
+        "Tests cover each language; the user guide's column table lists the new names"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
         "docs/user-guide.md"
       ],
       "dependsOn": []
