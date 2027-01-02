@@ -42,11 +42,13 @@ Version 1.1.0 (19 December 2026) is the latest version. The [changelog](CHANGELO
    classifies free-text store notes as *promotion*, *disruption*, *holiday* or *other*. Monthly promotion and
    disruption intensities become extra regressors for the forecasting model. GPT-2 is built in and works offline;
    newer GPT models can be chosen in Settings (see [GPT models](#gpt-models)).
-3. **Train Model.** Prophet is back-tested in several configurations: additive or multiplicative seasonality, each
-   with and without the store-note events. The most accurate one on the periods before the last months is kept, and
-   its accuracy, MAPE, MAE and RMSE are measured on the last months, which played no part in the choice. The page
-   also shows how much the events reduced the error. On the sample data they lower it in five of the six categories
-   (Electronics by 27.6%), and the all-products model is 96.5% accurate on the last six months.
+3. **Train Model.** Prophet, with additive or multiplicative seasonality, and a simpler seasonal-trend engine are
+   back-tested, each with and without the store-note events. The one that missed the fewest units on the periods
+   before the last months is kept, and its accuracy, MAPE, MAE and RMSE are measured on the last months, which played
+   no part in the choice. Products sold only a few months a year, such as Christmas lines, get the seasonal-trend
+   engine when it forecasts them better. The page also shows how much the events reduced the error. On the sample
+   data they lower it in five of the six categories (Electronics by 25.0%), and the all-products model is 96.5%
+   accurate on the last six months.
 4. **Generate Forecast.** Choose a start month and a duration of 3, 6 or 12 months, for all products or one
    category. You get a chart of history and forecast, a month-by-month table with prediction intervals (80% by default), and
    one-click export.

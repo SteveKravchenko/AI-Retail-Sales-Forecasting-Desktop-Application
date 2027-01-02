@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using RetailForecast.Core.Charts;
 using RetailForecast.Core.Models;
 using RetailForecast.Core.Services;
+using RetailForecast.Core.Utilities;
 using RetailForecast.Core.ViewModels;
 
 namespace RetailForecast.Core.Tests;
@@ -456,6 +457,77 @@ public class TrainModelViewModelTests
         vm.ShowResult(model with { Metrics = metrics with { SelectionWindows = 0, AccuracyOnUnseenMonths = false } });
         Assert.Equal("Configurations compared on the hold-out months", vm.CandidatesTitle);
         Assert.Equal("on the last 6 months, also used to choose", vm.Metrics.Single(t => t.Label == "Accuracy").Caption);
+    }
+
+    [Fact]
+    public void Names_the_engine_of_each_configuration_compared()
+    {
+        using var host = new TestHost();
+        var vm = new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs);
+        var model = Fixtures.Model;
+        // A category sold only in November and December: the seasonal-trend engine missed far fewer units than Prophet.
+        var metrics = JsonSerializer.Deserialize<ModelMetrics>(
+            """
+            {"holdout_months": 6, "mape": 0.454, "smape": 0.151, "mae": 3.0, "rmse": 5.1, "accuracy": 99.55,
+             "baseline": {"mape": 2.62, "smape": 0.43, "mae": 17.4, "rmse": 40.2, "accuracy": 97.38, "error": 2.159},
+             "llm_improvement_pct": 12.5, "regressors": ["promo_intensity"],
+             "candidates": [
+               {"engine": "prophet", "seasonality_mode": "additive", "use_llm_features": true, "mape": 13.1, "smape": 102.3, "error": 26.814},
+               {"engine": "prophet", "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 12.8, "smape": 85.8, "error": 23.495},
+               {"engine": "seasonal_trend", "seasonality_mode": "additive", "use_llm_features": true, "mape": 2.3, "smape": 0.4, "error": 1.889},
+               {"engine": "prophet", "seasonality_mode": "additive", "use_llm_features": false, "mape": 13.0, "smape": 102.2, "error": 26.9},
+               {"engine": "prophet", "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 12.9, "smape": 85.7, "error": 23.6},
+               {"engine": "seasonal_trend", "seasonality_mode": "additive", "use_llm_features": false, "mape": 2.62, "smape": 0.43, "error": 2.159}],
+             "selection_windows": 2, "accuracy_on_unseen_months": true}
+            """,
+            ForecastApiClient.JsonOptions)!;
+        Assert.Equal("seasonal_trend", metrics.Candidates![2].Engine);
+        Assert.Equal(1.889, metrics.Candidates[2].Error);
+        Assert.Equal(2.159, metrics.Baseline!.Error);
+
+        vm.ShowResult(model with
+        {
+            Engine = "seasonal_trend",
+            UseLlmFeatures = true,
+            Metrics = metrics,
+            Params = model.Params with { SeasonalityMode = "additive" },
+        });
+
+        Assert.Equal(6, vm.Candidates.Count);
+        var selected = Assert.Single(vm.Candidates, c => c.Selected);
+        Assert.Equal("Seasonal trend · with store-note events", selected.Configuration);
+        Assert.Equal("1.89%", selected.Error);
+        Assert.Equal("Prophet · Additive · with store-note events", vm.Candidates[0].Configuration);
+        Assert.Equal("26.81%", vm.Candidates[0].Error);
+        Assert.Equal("Prophet · Multiplicative · sales history only", vm.Candidates[4].Configuration);
+        Assert.Equal("Seasonal trend · sales history only", vm.Candidates[5].Configuration);
+        Assert.StartsWith("Seasonal trend · additive seasonality", vm.ResultHeadline);
+        Assert.Contains("reduced the error on 12 earlier months by 12.5% (error 1.89% vs 2.16% without them)", vm.LlmBenefitText);
+
+        vm.ShowResult(model with { Engine = "seasonal_trend", UseLlmFeatures = false, Metrics = metrics with { LlmImprovementPct = -3.0 }, Params = model.Params with { SeasonalityMode = "additive" } });
+        Assert.Equal("Seasonal trend · sales history only", Assert.Single(vm.Candidates, c => c.Selected).Configuration);
+        Assert.Contains("(best error 1.89% with them vs 2.16% without)", vm.LlmBenefitText);
+
+        // Prophet chosen, so the seasonal-trend row with the same settings is not marked.
+        vm.ShowResult(model with { Engine = "prophet", UseLlmFeatures = false, Metrics = metrics, Params = model.Params with { SeasonalityMode = "additive" } });
+        Assert.Equal("Prophet · Additive · sales history only", Assert.Single(vm.Candidates, c => c.Selected).Configuration);
+    }
+
+    [Fact]
+    public void Configurations_of_earlier_models_keep_their_labels()
+    {
+        using var host = new TestHost();
+        var vm = new TrainModelViewModel(host.Workspace, host.Status, host.Dialogs);
+
+        vm.ShowResult(Fixtures.Model);
+
+        Assert.Equal(
+            new[] { "Additive · with store-note events", "Multiplicative · with store-note events", "Additive · sales history only", "Multiplicative · sales history only" },
+            vm.Candidates.Select(c => c.Configuration));
+        // They were compared on MAPE, so that is the error shown.
+        var selected = Assert.Single(vm.Candidates, c => c.Selected);
+        Assert.Equal("Multiplicative · with store-note events", selected.Configuration);
+        Assert.Equal(Format.Percent(2.645, 2), selected.Error);
     }
 }
 

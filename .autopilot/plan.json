@@ -1004,7 +1004,7 @@
     },
     {
       "id": "T048",
-      "status": "blocked",
+      "status": "done",
       "title": "fix(forecast): let automatic training choose the seasonal-trend engine when it back-tests better than Prophet",
       "area": "forecast",
       "priority": 1,
@@ -1025,11 +1025,12 @@
         "docs/user-guide.md"
       ],
       "dependsOn": [],
-      "note": "Set aside on 2026-12-31: comparing the two engines does not fix the forecast it was written for, because the windows that choose the configuration are decided by months without sales, so Prophet is still chosen (see T049, which covers the cause). Back-testing the seasonal-trend engine beside Prophet, with each candidate naming its engine, is likely part of T049, and would add two candidates where the API and desktop tests expect four."
+      "note": "Done together with T049 on 2027-01-01: automatic training back-tests the seasonal-trend engine beside Prophet (with about three years of history or more), each candidate names its engine, and the Train Model page labels each one with it. The two tasks could not be split: comparing the engines did not fix the forecast until the comparison error counted months without sales.",
+      "doneOn": "2027-01-01"
     },
     {
       "id": "T049",
-      "status": "todo",
+      "status": "done",
       "title": "fix(forecast): stop over-forecasting categories that sell only a few months a year",
       "area": "forecast",
       "priority": 1,
@@ -1045,6 +1046,48 @@
         "backend/app/services/forecasting.py",
         "backend/tests/test_forecasting.py",
         "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2027-01-01"
+    },
+    {
+      "id": "T050",
+      "status": "todo",
+      "title": "fix(forecast): count months without sales in the reported accuracy",
+      "area": "forecast",
+      "priority": 2,
+      "risk": "medium",
+      "why": "The Accuracy tile is 100% minus the hold-out MAPE, and MAPE leaves out months in which nothing sold. For a category sold only part of the year, a model that forecasts 300 units in each of four off-season months and is exact in November and December reports 100% accuracy, although it would have overstocked 1,200 units; a hold-out whose months all sold nothing falls back to sMAPE and reports 0% for a forecast of 5 units a month, or 100% for exactly 0. Confirmed on 2027-01-01 with compute_metrics: actual [0,0,0,0,1500,2200] against [300,300,300,300,1500,2200] gives mape 0.0 and accuracy 100.0; actual all 0 against 5 a month gives accuracy 0.0. Buyers order from this number.",
+      "accept": [
+        "The reported accuracy counts every hold-out month in units, including months without sales, for example from the units missed as a share of the units sold, and a hold-out without sales gives a meaningful figure instead of 0% or 100%",
+        "For year-round series such as every scope of the sample data, the accuracy moves by less than one point, and the pull request lists each scope's accuracy before and after",
+        "The Train Model page, the dashboard, the forecast page and the PDF export say what the accuracy measures, and models trained by earlier versions keep the figure they were stored with",
+        "Tests cover a seasonal category with off-season forecasts, a hold-out without sales, and a year-round series; the user guide and API docs match"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
+        "docs/user-guide.md",
+        "docs/api.md"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "T051",
+      "status": "todo",
+      "title": "fix(autopilot): measure a resumed pull request's size against the default branch",
+      "area": "autopilot",
+      "priority": 3,
+      "risk": "low",
+      "why": "When resume merges the default branch into an open pull request's branch, ship runs the gate before the merge is committed, so merge-base HEAD origin/main is still the branch's old fork point and the staged diff includes everything the default branch gained since. The owner-review reason then overstates the change: on 2027-01-01 the gate reported '2323 lines changed (limit 800)' for PR #48, whose diff on GitHub is 998 additions and 35 deletions. A change under the limit could be held for review, or the owner misled about its size.",
+      "accept": [
+        "During a merge in progress, the gate compares the staged tree with the default branch that is being merged in, so the lines and files counted match the pull request's diff on GitHub",
+        "Ordinary branches are measured as before",
+        "An autopilot test covers a branch with a merge from the default branch in progress"
+      ],
+      "files": [
+        ".autopilot/autopilot.mjs",
+        ".autopilot/test"
       ],
       "dependsOn": []
     }

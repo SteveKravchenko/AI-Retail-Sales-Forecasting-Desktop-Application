@@ -175,13 +175,15 @@ Returns `201`:
     "accuracy_on_unseen_months": true,
     "selection_windows": 3,
     "candidates": [
-      { "seasonality_mode": "additive", "use_llm_features": true, "mape": 12.143, "smape": 11.373 },
-      { "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 6.665, "smape": 6.398 },
-      { "seasonality_mode": "additive", "use_llm_features": false, "mape": 11.17, "smape": 10.355 },
-      { "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 9.201, "smape": 8.878 }
+      { "engine": "prophet", "seasonality_mode": "additive", "use_llm_features": true, "mape": 12.143, "smape": 11.373, "error": 12.33 },
+      { "engine": "prophet", "seasonality_mode": "multiplicative", "use_llm_features": true, "mape": 6.665, "smape": 6.398, "error": 6.629 },
+      { "engine": "seasonal_trend", "seasonality_mode": "additive", "use_llm_features": true, "mape": 9.561, "smape": 9.111, "error": 9.748 },
+      { "engine": "prophet", "seasonality_mode": "additive", "use_llm_features": false, "mape": 11.17, "smape": 10.355, "error": 10.9 },
+      { "engine": "prophet", "seasonality_mode": "multiplicative", "use_llm_features": false, "mape": 9.201, "smape": 8.878, "error": 8.833 },
+      { "engine": "seasonal_trend", "seasonality_mode": "additive", "use_llm_features": false, "mape": 10.643, "smape": 9.961, "error": 10.509 }
     ],
-    "baseline": { "accuracy": 90.8, "mape": 9.201, "mae": 245.385, "rmse": 276.581, "smape": 8.878 },
-    "llm_improvement_pct": 27.56,
+    "baseline": { "accuracy": 90.8, "mape": 9.201, "mae": 245.385, "rmse": 276.581, "smape": 8.878, "error": 8.833 },
+    "llm_improvement_pct": 24.95,
     "regressors": ["promo_intensity", "disruption_intensity"]
   },
   "params": { "seasonality_mode": "multiplicative", "interval_width": 0.8, "holdout_months": 6, "...": "..." },
@@ -195,14 +197,24 @@ Returns `201`:
 
 The configurations in `candidates` are compared on `selection_windows` periods of `holdout_months` months each, the
 ones just before the last `holdout_months` months; their `mape` and `smape` are averages over those periods, and so
-are `baseline` (the best configuration without store-note events) and `llm_improvement_pct`. The error measures at the
+are `baseline` (the best configuration without store-note events) and `llm_improvement_pct`. With `engine` set to
+`auto`, the candidates are Prophet with each seasonality mode asked for and the seasonal-trend engine (left out when
+`seasonality_mode` is `multiplicative`), each with and without store-note events; an engine set explicitly is the only
+one tried. The seasonal-trend engine is compared only when every period trains it on at least 18 months, and a
+Prophet configuration that could not be fitted in a period is left out, with a warning. The one with the lowest
+`error` is trained, and a tie keeps Prophet: `error` is the mean absolute error of the periods as a percentage of the
+mean monthly sales before the last `holdout_months` months (of the whole history when it is too short to keep them
+out), so every period counts in units, including one in which nothing sold (where MAPE is undefined and sMAPE is 200%
+for any forecast above zero). The model's `engine` says which engine was trained. The error measures at the
 top of `metrics` (`accuracy`, `mape`, `smape`, `mae`, `rmse`) are those of the selected configuration on the last
 `holdout_months` months, which played no part in choosing it, so `accuracy_on_unseen_months` is `true`. When the
 history is too short for a comparison period with a year of history before it, the configurations are compared on the
 last months themselves: `selection_windows` is `0`, `accuracy_on_unseen_months` is `false` and `warnings` says the
-accuracy is likely optimistic. With a single configuration (fixed seasonality, no events) there is nothing to choose:
-`selection_windows` is `0` and the accuracy still comes from the last months. Models trained by earlier versions have
-neither field; their candidates were compared on the last months.
+accuracy is likely optimistic. With a single configuration (one engine and one seasonality mode to try, without
+events) there is nothing to choose: `selection_windows` is `0` and the accuracy still comes from the last months.
+Models trained by earlier versions have neither field; their candidates were compared on the last months. Models
+trained before the seasonal-trend engine was compared have candidates without `engine` and `error`: they were Prophet
+configurations compared on MAPE.
 
 A last month whose sales stop well before it ends is left out: `training_end` is then the month before, and `warnings`
 says which month was left out and why. Likewise, a first month whose sales start well after it begins is left out, and

@@ -73,7 +73,7 @@ backend/app/
     gpt_preprocessor.py the same steps answered by a GPT chat model, with GPT-2 as the fallback
     gpt_client.py       OpenAI-compatible chat client: JSON answers, retries, model list
     dataset_service.py  upload pipeline -> sales_records + monthly_sales
-    forecasting.py      Prophet engine, seasonal-trend fallback, back-testing, model selection
+    forecasting.py      Prophet and seasonal-trend engines, back-testing, model selection
     model_service.py    training orchestration and persistence
     forecast_service.py forecast generation and history
     settings_service.py server-side settings stored in MySQL
@@ -158,11 +158,11 @@ for one on pasta sauces" (*promotion*) correctly; GPT-2 does not.
 ```mermaid
 flowchart LR
     S["Monthly series<br/>(gaps filled with 0,<br/>unfinished first and last<br/>months left out)"] --> H["Set aside the hold-out<br/>(last ≤ 6 months)"]
-    H --> C1["additive"]
-    H --> C2["multiplicative"]
-    H --> C3["additive + event regressors"]
-    H --> C4["multiplicative + event regressors"]
-    C1 & C2 & C3 & C4 --> M["Average MAPE on up to 3<br/>rolling windows before it"]
+    H --> C1["Prophet additive"]
+    H --> C2["Prophet multiplicative"]
+    H --> C3["seasonal-trend engine"]
+    C1 & C2 & C3 --> E["each with and without<br/>event regressors"]
+    E --> M["Average units missed per month<br/>(% of mean monthly sales)<br/>on up to 3 rolling windows before it"]
     M --> B["Best configuration"]
     B --> A["Score it on the hold-out<br/>→ reported accuracy"]
     A --> R["Refit on full history → trained_models"]
@@ -176,15 +176,32 @@ flowchart LR
   compares the first month with the six after it and leaves it out when an earlier sale was due after the month began
   and its sales start later in the month than usual. When those six months usually have a single date, each row is a
   month's total, so the first month is kept whatever day it is dated.
-- Each candidate is a Prophet model with yearly seasonality (fewer Fourier terms, or none, for short histories), no
-  weekly or daily seasonality, and changepoint prior 0.05. With the store-note events on, the
-  two intensities are added as extra regressors.
+- The candidates are Prophet models with additive and with multiplicative yearly seasonality (fewer Fourier terms, or
+  none, for short histories), no weekly or daily seasonality, and changepoint prior 0.05, and the seasonal-trend
+  engine: ordinary least squares on a linear trend and 11 month-of-year terms (from 18 months of history; a trend line
+  on fewer). Each is tried with and without the store-note events, whose two intensities are added as extra
+  regressors. The seasonal-trend engine is compared only when every window trains it on at least 18 months, so with
+  about three years of history or more; on less it would be judged as a trend line. Its seasonality is additive, so it
+  is left out when multiplicative seasonality is asked for, and an engine chosen explicitly is the only one tried. A
+  Prophet configuration that could not be fitted in a window fell back to the seasonal-trend engine there, so it is left
+  out of the comparison, with a warning, rather than win on borrowed scores.
+- The seasonal-trend engine matters for products sold only a few months a year. For a category sold only in November
+  and December at the same level for four years (`christmas_history` in the tests), the comparison on MAPE chose
+  multiplicative Prophet in six runs with different random noise; it forecast the next season 6% to 37% above the
+  last one, with a hold-out accuracy of 7% to 94%. The seasonal-trend engine, chosen now in all six, forecast within
+  about 5% (95% to 99.6% accuracy).
 - The last hold-out months (up to 6) are set aside first. The candidates are back-tested on up to three rolling windows
-  of the same length just before them, each with at least a year of history to train on, and the lowest average MAPE
-  wins (event features win ties). The best configuration *without* event features is stored as the `baseline`, so the
-  app can show how much the preprocessing helped on those windows (`llm_improvement_pct`).
+  of the same length just before them, each with at least a year and a half of history to train on when there is room
+  for two such windows, or a year otherwise. On less than 18 months the seasonal-trend engine has no month-of-year terms
+  and Prophet fits the year with half its terms, so shorter windows judge models unlike the final one.
+- The candidates are compared on their mean absolute error in the windows as a percentage of the mean monthly sales
+  before the hold-out, the same scale in every window. Comparing MAPE, as version 1.1 did, left out months without
+  sales, and a window in which nothing sold fell back to sMAPE, which is 200% for any forecast above zero, so a few
+  units forecast in the off-season decided the choice. The lowest average error wins; ties go to Prophet, then to event
+  features. The best configuration *without* event features is stored as the `baseline`, so the app can show how much
+  the preprocessing helped on those windows (`llm_improvement_pct`).
 - The winner is then fitted on everything before the hold-out and scored on it. That is the reported accuracy, MAPE,
-  MAE and RMSE: the hold-out months played no part in the choice, so picking the best of four does not flatter the
+  MAE and RMSE: the hold-out months played no part in the choice, so picking the best of six does not flatter the
   number. Scoring every candidate on the hold-out and reporting the best, as version 1.1 did, made accuracy look
   better than buyers would see. With less history than one rolling window needs (about 18 months by default), the
   candidates are compared on the hold-out itself, `accuracy_on_unseen_months` is false and a warning says so.
@@ -199,13 +216,13 @@ flowchart LR
 - For future months, `promo_intensity` follows each calendar month's historical average, because promotions are
   largely seasonal and planned. `disruption_intensity` is assumed to be zero.
 - The fitted model is serialised with `prophet.serialize.model_to_json` and stored in MySQL, so forecasts need no
-  retraining. If Prophet cannot fit a series, a small seasonal-trend regression is used instead and a warning is
-  recorded.
+  retraining. If Prophet cannot fit a series, the seasonal-trend engine is used instead and a warning is recorded.
 
-On the sample data the event features lower the back-tested error in five of the six categories, for example by 27.6%
-for Electronics, whose model reaches a MAPE of 3.24% on the hold-out. For all products together they do not (3.65%
-with them against 3.47% without), so that model is multiplicative without them and reaches a MAPE of 3.47% (96.5%
-accuracy) on the hold-out. Training on the sample data takes about 1.3 s on two CPU cores, against about 0.9 s when
+On the sample data the event features lower the back-tested error in five of the six categories, for example by 25.0%
+for Electronics, whose model reaches a MAPE of 3.24% on the hold-out. For all products together they do not (an error
+of 4.13% with them against 3.85% without), so that model is multiplicative Prophet without them and reaches a MAPE of
+3.47% (96.5% accuracy) on the hold-out. The seasonal-trend engine is not chosen for any of them: its products sell
+all year round. Training on the sample data takes about 1.3 s on two CPU cores, against about 0.9 s when
 every candidate was scored on the hold-out.
 
 ### Forecasting

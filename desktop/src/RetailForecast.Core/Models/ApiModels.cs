@@ -110,9 +110,19 @@ public sealed record MonthlyPoint(
 
 public sealed record MonthlySeries(long DatasetId, string Scope, IReadOnlyList<MonthlyPoint> Points);
 
-public sealed record ErrorMetrics(double? Mape, double? Smape, double? Mae, double? Rmse, double? Accuracy);
+// Error is the error the configurations were compared on (see CandidateMetrics).
+public sealed record ErrorMetrics(double? Mape, double? Smape, double? Mae, double? Rmse, double? Accuracy, double? Error = null);
 
-public sealed record CandidateMetrics(string SeasonalityMode, bool UseLlmFeatures, double? Mape, double? Smape);
+// A configuration that training compared. Engine is "prophet" or "seasonal_trend". Error is the average number of units
+// it missed per month in the months the configurations were compared on, as a percentage of the average monthly sales;
+// the lowest is chosen. Models trained by earlier versions have neither: they compared Prophet configurations by MAPE.
+public sealed record CandidateMetrics(
+    string SeasonalityMode,
+    bool UseLlmFeatures,
+    double? Mape,
+    double? Smape,
+    string? Engine = null,
+    double? Error = null);
 
 public sealed record ModelMetrics(
     int HoldoutMonths,

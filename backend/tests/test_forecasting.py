@@ -236,7 +236,8 @@ def _selected(result) -> dict:
     (chosen,) = [
         c
         for c in result.metrics["candidates"]
-        if c["seasonality_mode"] == result.params["seasonality_mode"]
+        if c["engine"] == result.engine
+        and c["seasonality_mode"] == result.params["seasonality_mode"]
         and c["use_llm_features"] == bool(result.regressors)
     ]
     return chosen
@@ -256,9 +257,18 @@ def test_model_selection_never_worse_than_baseline():
     for seed in (2, 3):
         result = train(synthetic_history(60, seed=seed, promo_effect=0.8, disruptions=True), TrainingOptions())
         metrics = result.metrics
-        assert len(metrics["candidates"]) == 4  # 2 seasonality modes x with/without GPT-2 features
-        assert _selected(result)["mape"] <= metrics["baseline"]["mape"]
-        assert _selected(result)["mape"] == min(c["mape"] for c in metrics["candidates"])
+        # Prophet with 2 seasonality modes, and the seasonal-trend engine, each with and without GPT-2 features
+        assert [(c["engine"], c["seasonality_mode"], c["use_llm_features"]) for c in metrics["candidates"]] == [
+            ("prophet", "additive", True),
+            ("prophet", "multiplicative", True),
+            ("seasonal_trend", "additive", True),
+            ("prophet", "additive", False),
+            ("prophet", "multiplicative", False),
+            ("seasonal_trend", "additive", False),
+        ]
+        without = [c for c in metrics["candidates"] if not c["use_llm_features"]]
+        assert _selected(result)["error"] <= min(c["error"] for c in without)
+        assert _selected(result)["error"] == min(c["error"] for c in metrics["candidates"])
         assert result.params["requested_seasonality_mode"] == "auto"
         assert result.params["seasonality_mode"] in {"additive", "multiplicative"}
         if not result.regressors:
@@ -294,7 +304,13 @@ def test_prophet_failure_falls_back(monkeypatch):
     monkeypatch.setattr(forecasting.ProphetEngine, "fit", boom)
     result = train(synthetic_history(36), TrainingOptions(use_llm_features=False))
     assert result.engine == "seasonal_trend"
-    assert any("fallback" in w for w in result.warnings)
+    # The back-tests fell back too, so Prophet is left out of the comparison instead of winning on borrowed scores.
+    assert [c["engine"] for c in result.metrics["candidates"]] == ["seasonal_trend"]
+    assert any("Prophet could not fit this series in some back-tests" in w for w in result.warnings)
+    # Without the seasonal-trend engine to compare, the final model falls back as before.
+    short = train(synthetic_history(24), TrainingOptions(use_llm_features=False))
+    assert short.engine == "seasonal_trend"
+    assert any("fallback" in w for w in short.warnings)
 
 
 def test_explicit_prophet_failure_is_reported(monkeypatch):
@@ -321,7 +337,15 @@ def test_multiplicative_seasonality_option():
 
 @pytest.mark.parametrize(
     ("months", "holdout", "ends"),
-    [(48, 6, [42, 36, 30]), (36, 6, [30, 24, 18]), (24, 4, [20, 16]), (18, 3, [15]), (14, 2, []), (8, 1, [])],
+    [
+        (48, 6, [42, 36, 30]),
+        (36, 6, [30, 24]),
+        (30, 6, [24, 18]),
+        (24, 4, [20, 16]),
+        (18, 3, [15]),
+        (14, 2, []),
+        (8, 1, []),
+    ],
 )
 def test_selection_windows_come_before_the_last_months(months, holdout, ends):
     assert selection_windows(months, holdout) == ends
@@ -349,7 +373,9 @@ def test_reported_accuracy_is_the_chosen_configuration_on_the_last_months():
     result = train(hist, TrainingOptions())
 
     chosen = TrainingOptions(
-        seasonality_mode=result.params["seasonality_mode"], use_llm_features=bool(result.regressors)
+        engine=result.engine,
+        seasonality_mode=result.params["seasonality_mode"],
+        use_llm_features=bool(result.regressors),
     )
     on_last_months = backtest(complete_monthly(hist), chosen, result.metrics["holdout_months"])
     assert {k: result.metrics[k] for k in ("mape", "smape", "mae", "rmse", "accuracy")} == {
@@ -378,6 +404,114 @@ def test_a_single_configuration_is_scored_on_the_last_months_without_a_choice():
     )
     assert result.metrics["mape"] == expected["mape"]
     assert not any("too short" in w for w in result.warnings)
+
+
+def christmas_history(seed: int = 0) -> pd.DataFrame:
+    """A category sold only from 1 November to 24 December, at the same level every year from 2021 to 2024."""
+    rng = np.random.default_rng(seed)
+    ds = pd.date_range("2021-11-01", "2024-12-01", freq="MS")
+    level = np.select([ds.month == 11, ds.month == 12], [1463.0, 2180.0], 0.0)
+    y = np.where(level > 0, level + rng.normal(0, 30, len(ds)), 0.0)
+    return pd.DataFrame({"ds": ds, "y": y})
+
+
+def test_a_category_sold_a_few_months_a_year_is_forecast_like_its_last_season():
+    hist = christmas_history()
+    result = train(hist, TrainingOptions(use_llm_features=False))
+
+    # Prophet, chosen on MAPE, forecast 36% more than last season here (multiplicative, hold-out MAPE 93%).
+    assert result.engine == "seasonal_trend"
+    assert result.params["requested_engine"] == "auto"
+    assert result.metrics["selection_windows"] == 2  # both trained on at least 18 months
+    next_season = predict(result.payload, result.regressor_profile, "2025-11-01", 2)["yhat"].to_numpy()
+    last_season = hist["y"].to_numpy()[-2:]
+    assert np.all(np.abs(next_season / last_season - 1) < 0.1)
+    assert result.metrics["accuracy"] > 95  # the hold-out months include November and December 2024
+    assert _selected(result)["error"] == min(c["error"] for c in result.metrics["candidates"])
+    assert {c["engine"] for c in result.metrics["candidates"]} == {"prophet", "seasonal_trend"}
+
+
+def test_months_without_sales_count_for_the_units_forecast_in_them():
+    """Configurations are compared in units, against the same scale in every window."""
+    season = np.array([0, 0, 0, 0, 1500, 2200.0])
+    # A: 3 units a month forecast in a window that sold nothing, and 1% out in season.
+    a = [compute_metrics(np.zeros(6), np.full(6, 3.0)), compute_metrics(season, season * 1.01)]
+    # B: nothing forecast in that window, but 30% out in season.
+    b = [compute_metrics(np.zeros(6), np.zeros(6)), compute_metrics(season, season * 1.3)]
+    assert a[0]["mape"] is None and a[0]["smape"] == 200  # what used to decide: 100.5% for A against 15% for B
+
+    scale = 300.0
+    error_a, error_b = forecasting._mean_metrics(a, scale)["error"], forecasting._mean_metrics(b, scale)["error"]
+    assert error_a == round((3 + a[1]["mae"]) / 2 / scale * 100, 3)
+    assert error_a < error_b
+
+
+def test_the_comparison_scale_comes_from_the_months_before_the_last_hold_out():
+    hist = synthetic_history(48, seed=5)
+    result = train(hist, TrainingOptions(use_llm_features=False, seasonality_mode="additive"))
+    scale = float(hist["y"].iloc[:42].mean())
+    for candidate in result.metrics["candidates"]:
+        options = TrainingOptions(use_llm_features=False, engine=candidate["engine"], seasonality_mode="additive")
+        windows = [backtest(complete_monthly(hist).iloc[:end], options, 6) for end in (42, 36, 30)]
+        assert candidate["error"] == round(float(np.mean([w["mae"] for w in windows])) / scale * 100, 3)
+
+
+def test_a_steady_seasonal_series_keeps_its_model(sample_monthly):
+    # The sample file's products sell all year round: Prophet with multiplicative seasonality still wins on them.
+    result = train(sample_monthly["all products"], TrainingOptions(use_llm_features=False))
+    assert (result.engine, result.params["seasonality_mode"]) == ("prophet", "multiplicative")
+    assert result.metrics["selection_windows"] == 3
+    assert result.metrics["accuracy"] >= 96
+    assert len(result.metrics["candidates"]) == 3
+
+
+@pytest.mark.parametrize("engine", ["prophet", "seasonal_trend"])
+def test_an_engine_chosen_explicitly_is_the_only_one_tried(engine):
+    result = train(christmas_history(), TrainingOptions(use_llm_features=False, engine=engine))
+    assert result.engine == engine
+    assert {c["engine"] for c in result.metrics["candidates"]} == {engine}
+    modes = ["additive", "multiplicative"] if engine == "prophet" else ["additive"]
+    assert [c["seasonality_mode"] for c in result.metrics["candidates"]] == modes
+
+
+def test_multiplicative_seasonality_asked_for_leaves_out_the_seasonal_trend_engine():
+    result = train(christmas_history(), TrainingOptions(use_llm_features=False, seasonality_mode="multiplicative"))
+    assert result.engine == "prophet"
+    assert [(c["engine"], c["seasonality_mode"]) for c in result.metrics["candidates"]] == [
+        ("prophet", "multiplicative")
+    ]
+
+
+def test_prophet_failing_only_on_short_windows_does_not_win_untested(monkeypatch):
+    fit = forecasting.ProphetEngine.fit
+
+    def fails_on_short_histories(self, history, regressors):
+        if len(history) < 40:
+            raise RuntimeError("stan failed")
+        return fit(self, history, regressors)
+
+    monkeypatch.setattr(forecasting.ProphetEngine, "fit", fails_on_short_histories)
+    result = train(synthetic_history(48), TrainingOptions(use_llm_features=False))
+    assert result.engine == "seasonal_trend"
+    assert [c["engine"] for c in result.metrics["candidates"]] == ["seasonal_trend"]
+
+
+@pytest.mark.parametrize("months", [13, 15, 24, 30])
+def test_short_histories_compare_prophet_only(months):
+    # Their windows train the seasonal-trend engine on less than 18 months, where it is a trend line.
+    result = train(synthetic_history(months), TrainingOptions(use_llm_features=False))
+    assert result.engine == "prophet"
+    assert {c["engine"] for c in result.metrics["candidates"]} == {"prophet"}
+
+
+def test_without_prophet_only_the_seasonal_trend_engine_is_compared(monkeypatch):
+    monkeypatch.setattr(forecasting, "prophet_available", lambda: False)
+    result = train(synthetic_history(48), TrainingOptions())
+    assert result.engine == "seasonal_trend"
+    assert [(c["engine"], c["use_llm_features"]) for c in result.metrics["candidates"]] == [
+        ("seasonal_trend", True),
+        ("seasonal_trend", False),
+    ]
 
 
 # ------------------------------------------------------------ prediction interval
@@ -461,7 +595,7 @@ def test_too_few_back_test_months_keep_the_engines_interval():
 
 
 def test_back_tests_on_less_than_two_years_are_left_out_of_the_interval():
-    # 36 months: the back-tests trained on 24 and 30 months are used, those trained on 12 and 18 are not.
-    result = train(synthetic_history(36), TrainingOptions(use_llm_features=False, engine="seasonal_trend"))
-    assert result.metrics["holdout_months"] == 6 and result.metrics["selection_windows"] == 3
+    # 36 months: the back-tests trained on 24 and 30 months are used, the one trained on 18 is not.
+    result = train(synthetic_history(36), TrainingOptions(engine="seasonal_trend"))
+    assert result.metrics["holdout_months"] == 6 and result.metrics["selection_windows"] == 2
     assert result.params["interval_calibration"]["errors"] == 12

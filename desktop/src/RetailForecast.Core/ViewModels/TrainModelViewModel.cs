@@ -9,7 +9,7 @@ namespace RetailForecast.Core.ViewModels;
 
 public sealed record MetricTile(string Label, string Value, string Caption);
 
-public sealed record CandidateRow(string Configuration, string Mape, bool Selected);
+public sealed record CandidateRow(string Configuration, string Error, bool Selected);
 
 public sealed record ModelRow(long Id, string Scope, string Engine, string Accuracy, string Mape, string Features, string Trained, string Period);
 
@@ -222,7 +222,7 @@ public sealed partial class TrainModelViewModel : PageViewModel
             SelectedHoldout.Value,
             SelectedSeasonality.Value);
         ModelSummary? model = null;
-        var ok = await RunAsync($"Training Prophet model on {Format.ScopeLabel(request.Scope)}…", async () =>
+        var ok = await RunAsync($"Training a forecasting model on {Format.ScopeLabel(request.Scope)}…", async () =>
         {
             model = await Workspace.TrainAsync(request);
         });
@@ -273,20 +273,25 @@ public sealed partial class TrainModelViewModel : PageViewModel
             + $"({Format.DateRange(model.TrainingStart, model.TrainingEnd)}) · {Format.ScopeLabel(model.Scope)}";
 
         CandidatesTitle = earlierMonths > 0 ? $"Configurations compared on {earlierMonths} earlier months" : HoldoutComparison;
+        var chosen = ChosenCandidate(m.Candidates, model);
 
         if (m.Baseline is { } baseline && m.LlmImprovementPct is { } improvement)
         {
-            // The baseline was measured on the comparison months, so compare it with the chosen model there too.
-            var chosen = m.Candidates?.FirstOrDefault(c =>
-                c.SeasonalityMode == model.Params.SeasonalityMode && c.UseLlmFeatures == model.UseLlmFeatures);
-            var bestWithEvents = m.Candidates?.Where(c => c.UseLlmFeatures).Select(c => c.Mape).Min();
+            // The baseline was measured on the comparison months, so compare it with the chosen model there too, on
+            // the error the configurations were compared on (MAPE for models trained by earlier versions).
+            var comparedOnError = baseline.Error is not null;
+            var measure = comparedOnError ? "error" : "MAPE";
+            double? Compared(CandidateMetrics c) => comparedOnError ? c.Error : c.Mape;
+            var baselineValue = comparedOnError ? baseline.Error : baseline.Mape;
+            var chosenValue = (chosen is null ? null : Compared(chosen)) ?? (comparedOnError ? null : m.Mape);
+            var bestWithEvents = m.Candidates?.Where(c => c.UseLlmFeatures).Select(Compared).Min();
             var error = earlierMonths > 0 ? $"error on {earlierMonths} earlier months" : "hold-out error";
             LlmImproved = model.UseLlmFeatures && improvement > 0;
             LlmBenefitText = LlmImproved
-                ? $"Events from the store notes reduced the {error} by {improvement:0.#}% (MAPE {Format.Percent(chosen?.Mape ?? m.Mape, 2)} vs {Format.Percent(baseline.Mape, 2)} without them)."
+                ? $"Events from the store notes reduced the {error} by {improvement:0.#}% ({measure} {Format.Percent(chosenValue, 2)} vs {Format.Percent(baselineValue, 2)} without them)."
                 : earlierMonths > 0
-                    ? $"Events from the store notes did not improve accuracy on {earlierMonths} earlier months (best MAPE {Format.Percent(bestWithEvents, 2)} with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only."
-                    : $"Events from the store notes did not improve accuracy for this series (best MAPE with them vs {Format.Percent(baseline.Mape, 2)} without), so the model uses sales history only.";
+                    ? $"Events from the store notes did not improve accuracy on {earlierMonths} earlier months (best {measure} {Format.Percent(bestWithEvents, 2)} with them vs {Format.Percent(baselineValue, 2)} without), so the model uses sales history only."
+                    : $"Events from the store notes did not improve accuracy for this series (best {measure} with them vs {Format.Percent(baselineValue, 2)} without), so the model uses sales history only.";
         }
         else
         {
@@ -299,11 +304,30 @@ public sealed partial class TrainModelViewModel : PageViewModel
         Candidates.Clear();
         foreach (var c in m.Candidates ?? [])
         {
-            var selected = c.SeasonalityMode == model.Params.SeasonalityMode && c.UseLlmFeatures == model.UseLlmFeatures;
-            Candidates.Add(new CandidateRow(
-                $"{char.ToUpperInvariant(c.SeasonalityMode[0])}{c.SeasonalityMode[1..]} · {(c.UseLlmFeatures ? "with store-note events" : "sales history only")}",
-                Format.Percent(c.Mape, 2),
-                selected));
+            Candidates.Add(new CandidateRow(CandidateLabel(c), Format.Percent(c.Error ?? c.Mape, 2), ReferenceEquals(c, chosen)));
         }
+    }
+
+    // The configuration the model was trained with. Candidates of models trained by earlier versions name no engine
+    // (they were all Prophet); if Prophet failed on the whole history, the model is the seasonal-trend engine instead.
+    private static CandidateMetrics? ChosenCandidate(IReadOnlyList<CandidateMetrics>? candidates, ModelSummary model)
+    {
+        bool Matches(CandidateMetrics c) =>
+            c.SeasonalityMode == model.Params.SeasonalityMode && c.UseLlmFeatures == model.UseLlmFeatures;
+        return candidates?.FirstOrDefault(c => Matches(c) && (c.Engine is null || c.Engine == model.Engine))
+            ?? candidates?.FirstOrDefault(c => Matches(c));
+    }
+
+    internal static string CandidateLabel(CandidateMetrics c)
+    {
+        var features = c.UseLlmFeatures ? "with store-note events" : "sales history only";
+        var mode = $"{char.ToUpperInvariant(c.SeasonalityMode[0])}{c.SeasonalityMode[1..]}";
+        return c.Engine switch
+        {
+            null => $"{mode} · {features}",
+            // The seasonal-trend engine adds its month-of-year terms to the trend: it has no other seasonality mode.
+            "seasonal_trend" => $"{Format.EngineLabel("seasonal_trend")} · {features}",
+            { } engine => $"{Format.EngineLabel(engine)} · {mode} · {features}",
+        };
     }
 }
