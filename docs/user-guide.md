@@ -81,7 +81,10 @@ The parser accepts:
 - Excel workbooks (`.xlsx`): the first sheet is read like a CSV file, so put the sales there (move the sheet to the
   front if needed); the warnings name it when the workbook has other sheets. Dates and numbers that Excel shows as
   such are read exactly, whatever the PC's language; values typed as text follow the rules below. Save Excel 97-2003
-  files (`.xls`) and password-protected workbooks as an Excel Workbook or as CSV first;
+  files (`.xls`) and password-protected workbooks as an Excel Workbook or as CSV first. Formulas are read by the value
+  Excel saved with them: a workbook written by a script or exported by some systems may hold formulas that were never
+  calculated, which read as empty cells. The warnings and errors then name the first such cell; opening the workbook
+  in Excel and saving it stores the values;
 - UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
   **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
@@ -335,6 +338,7 @@ where the logs are.
 | Footer shows **MySQL Disconnected** | Make sure the MySQL service is running (Windows Services → *MySQL80*) and that the details in Settings or `backend\.env` are correct. Click **Test connection**. |
 | "Could not find a date column" (or units column) | The file has no recognisable date or quantity column. Rename the headers (see [Preparing your CSV](#preparing-your-csv)) and upload again. A price, store, week or year column is never used as the units; the message names any it passed over. Add the quantity sold to the export. |
 | "The '…' column was found, but too many of its values are not dates" (or numbers) | The column has the right name, but most of its values cannot be read; the message shows a few. Numbers such as `45296` in a date column are dates as Excel stores them: format the column as dates in Excel and save the file again. Quantities must be plain numbers, such as `12` rather than `12 pcs`. |
+| "The workbook holds formulas without a saved value" | The dates or quantities are formulas that were never calculated, as in workbooks written by scripts and some ERP exports, so their cells read as empty. Open the workbook in Excel, save it, and upload it again. |
 | "The file holds quarterly sales" (or half-yearly, yearly) | Every row of the file falls in one month out of every few, so the months in between would be trained on as months with no sales. Export the sales by month, week or day and upload that file. |
 | "At least 6 months of sales history are required" | The selected dataset or category covers fewer than 6 months, not counting an unfinished first or last month. Use more history or choose *All products*. |
 | About shows "keyword rules" for Preprocessing | GPT-2 could not be loaded; the reason follows in brackets, and `backend.log` has the details. Forecasts still work using keyword rules. "GPT switched off" appears only when *Use GPT to read the sales file* is off in Settings. |

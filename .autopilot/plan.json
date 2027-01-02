@@ -550,7 +550,7 @@
     },
     {
       "id": "T027",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): explain workbook formulas that have no saved value",
       "area": "import",
       "priority": 3,
@@ -566,7 +566,8 @@
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_workbook.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2027-01-01"
     },
     {
       "id": "T028",
