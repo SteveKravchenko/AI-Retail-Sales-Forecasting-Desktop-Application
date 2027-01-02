@@ -47,6 +47,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Workbooks whose dates or quantities are formulas that were never calculated, as scripts and some ERP exports write
+  them, are explained instead of being read as empty cells without a word. Such rows were skipped as "units were
+  missing, not numeric or impossibly large", and a column of them was refused as "too many of its values are not
+  numbers", with no hint of the cause. The warning or error now says how many of the cells are formulas without a
+  saved value, names the first one, such as `C5` with `=SUM(C2:C4)`, and says that opening and saving the workbook in
+  Excel fixes it. The formulas are only looked up when cells came back empty, so workbooks saved by Excel are read
+  once, as before.
 - Categories sold only a few months a year are no longer forecast far above their last season. A category sold only
   in November and December, at the same level for four years, was forecast up to about 40% higher for the next
   season, with a hold-out accuracy as low as 7%, because automatic training compared only Prophet configurations, and

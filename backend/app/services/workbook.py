@@ -11,6 +11,7 @@ import datetime as dt
 import io
 import logging
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,51 @@ def read_first_sheet(data: bytes) -> Sheet:
     finally:
         book.close()
     return Sheet(first.title, rows, [sheet.title for sheet in sheets[1:]])
+
+
+def formulas_without_values(data: bytes, cells: Iterable[tuple[int, int]]) -> dict[tuple[int, int], str]:
+    """Which of *cells* (Excel row number, column index from 0 for A) of the first visible sheet are formulas with no
+    saved value, and their formulas.
+
+    ``read_first_sheet`` reads the values Excel saved with each formula. A workbook written by a script, or by some
+    ERP exports, holds formulas that were never calculated, so those cells read as empty. This reads the sheet a
+    second time, keeping the formulas, only for the rows of *cells*; call it only for cells that came back empty.
+    """
+    wanted: dict[int, set[int]] = {}
+    for row, column in cells:
+        wanted.setdefault(row, set()).add(column)
+    if not wanted:
+        return {}
+    from openpyxl import load_workbook  # read_first_sheet has already needed it
+
+    found: dict[tuple[int, int], str] = {}
+    try:
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+    except Exception:  # the first read succeeded, so this is unexpected; say nothing rather than fail the upload
+        log.info("Could not reopen an uploaded workbook for its formulas", exc_info=True)
+        return {}
+    try:
+        sheet = next(sheet for sheet in book.worksheets if sheet.sheet_state == "visible")
+        sheet.reset_dimensions()
+        first, last = min(wanted), max(wanted)
+        for number, values in enumerate(sheet.iter_rows(min_row=first, max_row=last, values_only=True), start=first):
+            for column in wanted.get(number, ()):
+                value = values[column] if column < len(values) else None
+                formula = getattr(value, "text", value)  # array formulas come as objects holding the text
+                if isinstance(formula, str) and formula.startswith("="):
+                    found[(number, column)] = formula
+    except Exception:
+        log.info("Could not read the formulas of an uploaded workbook", exc_info=True)
+    finally:
+        book.close()
+    return found
+
+
+def cell_name(row: int, column: int) -> str:
+    """The Excel name of a cell, such as C5 for row 5 of the third column."""
+    from openpyxl.utils import get_column_letter  # only workbooks need it
+
+    return f"{get_column_letter(column + 1)}{row}"
 
 
 def cell_text(value: object) -> str:

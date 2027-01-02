@@ -1519,12 +1519,74 @@ def _where(table: CsvTable, written: pd.Series, rows: pd.Index, shown: int = 5) 
     return f"{', '.join(named)}{more}"
 
 
+FORMULA_ADVICE = (
+    "Open the workbook in Excel and save it, so that Excel stores the values of its formulas, then upload it again."
+)
+# How many rows of a workbook are searched for formulas without a saved value when it cannot be read at all.
+FORMULA_SEARCH_ROWS = 200
+
+
+def _formula_note(data: bytes, table: CsvTable, column: str, rows: pd.Index) -> str:
+    """A sentence saying how many of *rows* have a formula with no saved value in *column*, or "" if none has.
+
+    Only for a workbook, and only its empty cells are looked up, so a workbook saved by Excel is read once.
+    """
+    if not table.sheet or not len(rows):
+        return ""
+    index = table.frame.columns.get_loc(column)
+    cells = table.frame[column]
+    empty = [i for i in rows if not str(cells.iloc[i]).strip()]
+    found = workbook.formulas_without_values(data, [(table.lines[i], index) for i in empty])
+    if not found:
+        return ""
+    (row, col), formula = min(found.items())
+    verb = "is a formula" if len(found) == 1 else "are formulas"
+    return (
+        f" {len(found)} of them {verb} without a saved value (first one: cell {workbook.cell_name(row, col)}, "
+        f"{formula}), as workbooks written by scripts and some exports hold them. {FORMULA_ADVICE}"
+    )
+
+
+def _formulas_in_sheet(data: bytes, table: CsvTable) -> str:
+    """A sentence for a workbook whose first rows hold formulas with no saved value, or ""."""
+    if not table.sheet:
+        return ""
+    head = table.frame.head(FORMULA_SEARCH_ROWS)
+    cells = [
+        (table.lines[i], j) for j in range(head.shape[1]) for i in range(len(head)) if not str(head.iat[i, j]).strip()
+    ]
+    found = workbook.formulas_without_values(data, cells)
+    if not found:
+        return ""
+    (row, col), formula = min(found.items())
+    return (
+        f"The workbook holds formulas without a saved value, which read as empty cells (first one: cell "
+        f"{workbook.cell_name(row, col)}, {formula}), as workbooks written by scripts and some exports do. "
+        f"{FORMULA_ADVICE}"
+    )
+
+
 def parse_sales_csv(
     data: bytes,
     preprocessor: LlmPreprocessor | None = None,
     overrides: dict[str, str] | None = None,
 ) -> ParsedSales:
     table = read_table(data)
+    try:
+        return _parse_table(data, table, preprocessor, overrides)
+    except CsvValidationError as exc:
+        # The cells a workbook's formulas left empty may be why nothing could be read.
+        if note := _formulas_in_sheet(data, table):
+            raise CsvValidationError(f"{exc} {note}") from exc
+        raise
+
+
+def _parse_table(
+    data: bytes,
+    table: CsvTable,
+    preprocessor: LlmPreprocessor | None,
+    overrides: dict[str, str] | None,
+) -> ParsedSales:
     raw = table.frame
     mapping, methods = detect_column_mapping(raw, preprocessor, overrides)
     warnings: list[str] = []
@@ -1562,14 +1624,16 @@ def parse_sales_csv(
     bad_date = clean["date"].isna()
     bad_units = clean["units"].isna()
     if bad_date.any():
-        warnings.append(f"{int(bad_date.sum())} row(s) skipped because the date could not be parsed.")
+        note = _formula_note(data, table, mapping["date"], clean.index[bad_date])
+        warnings.append(f"{int(bad_date.sum())} row(s) skipped because the date could not be parsed.{note}")
     unreadable = bad_units & ~bad_date
     if unreadable.any():
         written_units = raw[mapping["units"]][unreadable].astype(str).str.strip()
         shown = written_units.map(lambda value: f"'{value}'" if value else "an empty cell")
+        note = _formula_note(data, table, mapping["units"], clean.index[unreadable])
         warnings.append(
             f"{int(unreadable.sum())} row(s) skipped because units were missing, not numeric or impossibly large: "
-            f"{_where(table, shown, clean.index[unreadable])}."
+            f"{_where(table, shown, clean.index[unreadable])}.{note}"
         )
     unread = clean.loc[unreadable, "date"]
     clean = clean.loc[~(bad_date | bad_units)].copy()

@@ -181,3 +181,67 @@ def test_a_workbook_that_unpacks_to_far_more_than_its_size_is_refused(monkeypatc
 )
 def test_cell_values_become_text_the_csv_reader_reads_the_same_way(value, text):
     assert workbook.cell_text(value) == text
+
+
+def _monthly_sales(units, dates=None) -> list[list]:
+    """A header and one row per month of 2023, with the given units (and dates, if given) in each row."""
+    months = [dt.datetime(2023, m, 15) for m in range(1, 13)]
+    return [["Date", "Product", "Units"]] + [[dates[i] if dates else months[i], "Rice", units[i]] for i in range(12)]
+
+
+def test_units_that_are_formulas_without_a_saved_value_are_explained():
+    # openpyxl, like many scripts and some ERP exports, saves formulas without calculating them.
+    units = [5, 6, "=2+3", 7, 8, "=SUM(1,2)", 5, 6, 7, 8, 5, 6]
+    parsed = parse_sales_csv(_xlsx(("Sales", _monthly_sales(units))))
+
+    assert len(parsed.frame) == 10
+    (warning,) = [w for w in parsed.warnings if "units were missing" in w]
+    assert "an empty cell (row 4), an empty cell (row 7)." in warning
+    assert "2 of them are formulas without a saved value (first one: cell C4, =2+3)" in warning
+    assert "Open the workbook in Excel and save it" in warning
+
+
+def test_a_units_column_of_formulas_without_values_is_explained():
+    with pytest.raises(CsvValidationError) as error:
+        parse_sales_csv(_xlsx(("Sales", _monthly_sales([f"=B{r}*0+5" for r in range(2, 14)]))))
+    message = str(error.value)
+    assert "The workbook holds formulas without a saved value" in message
+    assert "first one: cell C2, =B2*0+5" in message
+    assert "Open the workbook in Excel and save it" in message
+
+
+def test_dates_that_are_formulas_without_a_saved_value_are_explained():
+    dates = [f"=DATE(2023,{m},15)" for m in range(1, 13)]
+    with pytest.raises(CsvValidationError, match=r"first one: cell A2, =DATE\(2023,1,15\)"):
+        parse_sales_csv(_xlsx(("Sales", _monthly_sales([5] * 12, dates))))
+
+
+def test_a_few_dates_that_are_formulas_without_a_saved_value_are_explained():
+    dates = [dt.datetime(2023, m, 15) for m in range(1, 13)]
+    dates[5] = "=DATE(2023,6,15)"
+    parsed = parse_sales_csv(_xlsx(("Sales", _monthly_sales([5] * 12, dates))))
+    (warning,) = [w for w in parsed.warnings if "date could not be parsed" in w]
+    assert "1 of them is a formula without a saved value (first one: cell A7, =DATE(2023,6,15))" in warning
+
+
+def test_a_workbook_saved_by_excel_is_read_once(monkeypatch):
+    def second_read(*args):
+        raise AssertionError("the formulas were read although no cell is missing")
+
+    monkeypatch.setattr(workbook, "formulas_without_values", second_read)
+    parsed = parse_sales_csv(_xlsx(("Sales", SALES)))
+    assert parsed.warnings == []
+
+
+def test_empty_units_cells_without_formulas_keep_their_warning():
+    units = [5, 6, None, 7, 8, 5, 6, 7, 8, 5, 6, 7]
+    parsed = parse_sales_csv(_xlsx(("Sales", _monthly_sales(units))))
+    (warning,) = [w for w in parsed.warnings if "units were missing" in w]
+    assert warning.endswith("an empty cell (row 4).")
+
+
+def test_formulas_are_looked_up_only_in_the_cells_asked_for():
+    data = _xlsx(("Sales", [["Date", "Units"], ["2024-01-01", "=1+1"], ["2024-01-02", "=2+2"], ["2024-01-03", 4]]))
+    assert workbook.formulas_without_values(data, [(3, 1), (4, 1), (2, 0)]) == {(3, 1): "=2+2"}
+    assert workbook.formulas_without_values(data, []) == {}
+    assert workbook.cell_name(3, 1) == "B3"
