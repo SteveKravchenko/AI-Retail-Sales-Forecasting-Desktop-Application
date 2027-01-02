@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Safe database upgrades. The service records the schema version of its database and, when a newer version of the
+  app needs different tables, upgrades the existing database at startup instead of failing on it. Databases made by
+  1.0.0 and 1.1.0, by the service or by `schema.mysql.sql`, are recognised and keep every upload, model and forecast.
+  If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
+  failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
+  version. On a shared MySQL server only one PC upgrades at a time.
 - Column headers in German, French, Spanish, Italian and Dutch are recognised by name, with or without accents, for
   every field: for example `Datum;Menge;Umsatz;Warengruppe;Artikel` or `Fecha;Cantidad;Importe;Categoría;Producto`.
   The app already read these files' dates and numbers, but only English header names, so without a GPT model a German

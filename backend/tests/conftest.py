@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import sqlalchemy as sa
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
@@ -30,6 +31,17 @@ from app.services.llm_preprocessor import LlmPreprocessor  # noqa: E402
 
 MYSQL_URL = os.environ.get("RSF_TEST_MYSQL_URL")
 GPT2_MODEL = os.environ.get("RSF_TEST_GPT2_MODEL")
+
+
+def reset_mysql(url: str) -> None:
+    """Drop every table of the MySQL test database, including the record of schema versions."""
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("SET FOREIGN_KEY_CHECKS=0"))
+        for table in sa.inspect(conn).get_table_names():
+            conn.execute(sa.text(f"DROP TABLE `{table}`"))
+        conn.execute(sa.text("SET FOREIGN_KEY_CHECKS=1"))
+    engine.dispose()
 
 
 class HashingEncoder:

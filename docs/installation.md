@@ -44,7 +44,11 @@ Special characters in the user name and password are URL-encoded. The file is re
 is a concern, leave the password empty in the installer and enter it in the app under **Settings → MySQL database**
 instead. There it is encrypted for your Windows account.
 
-Upgrading to a newer version keeps the existing `backend\.env` and does not ask for the database again.
+Upgrading to a newer version keeps the existing `backend\.env` and does not ask for the database again. The first
+time the new version connects, it upgrades the tables of the existing database and keeps the uploads, models and
+forecast history in them. If that fails, the data stays in the database and **About** shows the reason (so does the
+tooltip of the database status at the bottom of the window). Do not go back to an older version after an upgrade: it
+refuses a database that a newer version has upgraded.
 
 ### Silent installation
 

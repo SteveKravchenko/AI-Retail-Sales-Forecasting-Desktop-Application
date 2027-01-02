@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app import database
 from app.database import Database, DatabaseUnavailableError, server_url
-from app.models import Base, Dataset
+from app.models import Dataset
 
 from .conftest import MYSQL_URL
 
@@ -220,18 +220,19 @@ class _FakeServer:
 
 @pytest.fixture
 def mysql_without_database(monkeypatch):
-    """A MySQL server that has no database yet: creating the tables fails with error 1049 until it is created."""
+    """A MySQL server that has no database yet: setting up the tables fails with error 1049 until it is created."""
     server = _FakeServer()
     calls = []
 
-    def create_all(bind, **_kwargs):
-        calls.append(bind)
+    def upgrade(engine):
+        calls.append(engine)
         if not server.statements:
             _failing(UNKNOWN_DATABASE)()
+        return 1
 
     monkeypatch.setattr(database, "create_engine", server.create_engine)
-    monkeypatch.setattr(Base.metadata, "create_all", create_all)
-    server.create_all_calls = calls
+    monkeypatch.setattr(database, "upgrade", upgrade)
+    server.upgrade_calls = calls
     return server
 
 
@@ -253,7 +254,7 @@ def test_missing_mysql_database_is_created(mysql_without_database, name, created
     (server_url_used,) = server.urls
     assert server_url_used.database is None  # connected to the server, not to the missing database
     assert (server_url_used.host, server_url_used.username, server_url_used.password) == ("db.local", "rsf", "secret")
-    assert len(server.create_all_calls) == 2  # the tables are created once the database exists
+    assert len(server.upgrade_calls) == 2  # the tables are set up once the database exists
     assert db.last_error is None
 
 
