@@ -1,0 +1,46 @@
+# Weekly update proposals for everything the project depends on.
+# Minor and patch updates of each ecosystem arrive together in one pull request; a major update comes on its own,
+# so a breaking release cannot hold back the safe ones. Each pull request runs the same CI as any other change.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/New_York
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/New_York
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: nuget
+    directory: /desktop
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/New_York
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      dotnet:
+        patterns: ["*"]
+        update-types: [minor, patch]

@@ -16,6 +16,10 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
+# The build and tests only read the code; nothing here writes to the repository.
+permissions:
+  contents: read
+
 concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true

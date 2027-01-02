@@ -14,6 +14,10 @@ on:
       - ".github/workflows/backend.yml"
   workflow_dispatch:
 
+# The tests only read the code; nothing here writes to the repository.
+permissions:
+  contents: read
+
 concurrency:
   group: backend-${{ github.ref }}
   cancel-in-progress: true
