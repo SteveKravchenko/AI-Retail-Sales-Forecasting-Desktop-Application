@@ -134,7 +134,7 @@ public sealed partial class DashboardViewModel : PageViewModel
         }
 
         ModelSummary? model = null;
-        var ok = await RunAsync("Training Prophet model…", async () =>
+        var ok = await RunAsync("Training a forecasting model…", async () =>
         {
             model = await Workspace.TrainAsync(new TrainRequest(dataset.Id));
         });

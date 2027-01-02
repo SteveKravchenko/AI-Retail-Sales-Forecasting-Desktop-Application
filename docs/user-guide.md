@@ -178,13 +178,22 @@ dataset together with its models and forecasts.
 |---|---|
 | Dataset | The sales data to learn from |
 | Products | All products, or one category (each scope has its own model) |
-| Seasonality | **Automatic (best fit)** tries additive and multiplicative yearly seasonality and keeps the better one |
+| Seasonality | **Automatic (best fit)** tries additive and multiplicative yearly seasonality and keeps the better one. **Multiplicative** leaves out the seasonal-trend engine, which is additive |
 | Test on last | How many recent months are held back to measure accuracy. Automatic uses up to 6 |
 | Use events from the store notes | Adds the monthly promotion and disruption intensities from store notes as model inputs |
 
 **Train Model** back-tests every configuration on up to three periods just before the held-back months and keeps the
-one with the lowest average error. It then measures that one on the held-back months, which played no part in
-choosing it, and retrains it on all data except an [unfinished first or last month](#preparing-your-csv).
+one with the lowest average error. The configurations are Prophet with each seasonality mode and, with about three
+years of history or more, the simpler seasonal-trend engine (a trend line plus a fixed amount for each month of the
+year), each with and without the store-note events; when both engines do equally well, Prophet is kept. The error is
+the number of units a configuration missed per month, as a percentage of the average monthly sales, so a period in
+which nothing sold counts for the stock its forecast would have ordered, like any other. This matters for products
+sold only a few months a year: a category sold only in November and December is now forecast within about 5% of its
+last season by the seasonal-trend engine, where Prophet forecast up to about 40% more. When the history has room, each
+period is trained on at least a year and a half, so that both engines can learn the whole year. Train Model then
+measures the chosen configuration on the held-back months, which
+played no part in choosing it, and retrains it on all data except an
+[unfinished first or last month](#preparing-your-csv).
 The results show:
 
 - **Accuracy** (100% − MAPE), **MAPE** (mean absolute percentage error), **MAE** and **RMSE** on the hold-out
@@ -194,8 +203,8 @@ The results show:
   likely better than you will see;
 - **Store-note events impact:** how much the event features reduced the error on the earlier periods compared with
   the best model without them. If they did not help for your data, the app says so and uses sales history only;
-- **Configurations compared:** each candidate and its average MAPE on the earlier periods, with the selected one
-  marked;
+- **Configurations compared:** each candidate, with its engine, and its average error on the earlier periods, with the
+  selected one marked. Models trained by earlier versions compared Prophet configurations only and show their MAPE;
 - **Saved models:** earlier models for the dataset, which can be deleted.
 
 Forecasts always use the newest model for the chosen dataset and products.

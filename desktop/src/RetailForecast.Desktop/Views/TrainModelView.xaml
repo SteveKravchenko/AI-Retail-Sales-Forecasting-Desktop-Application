@@ -112,7 +112,7 @@
                         <DataGrid Style="{StaticResource Table}" ItemsSource="{Binding Candidates}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Configuration" Binding="{Binding Configuration}" Width="3*" />
-                                <DataGridTextColumn Header="MAPE" Binding="{Binding Mape}" Width="*" />
+                                <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="*" />
                                 <DataGridTemplateColumn Header="" Width="*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>

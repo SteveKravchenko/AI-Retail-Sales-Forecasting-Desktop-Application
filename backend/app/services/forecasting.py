@@ -1,7 +1,9 @@
 """Monthly sales forecasting engines.
 
 ``ProphetEngine`` is the production model. ``SeasonalTrendEngine`` is a small
-linear trend + month-of-year model used automatically when Prophet is not
+linear trend + month-of-year model. With the engine on automatic, training
+back-tests both and keeps the one that forecasts the series better (see
+``train``); the seasonal-trend engine is also used when Prophet is not
 installed or cannot fit the series, so the desktop application never ends up
 without a forecast.
 
@@ -320,6 +322,10 @@ class ProphetEngine:
         return engine
 
 
+# The seasonal-trend engine fits its 11 month-of-year terms from this many months on, and a trend line on fewer.
+SEASONAL_TREND_SEASONAL_MONTHS = 18
+
+
 class SeasonalTrendEngine:
     """Ordinary least squares on linear trend + month-of-year dummies + regressors."""
 
@@ -342,7 +348,7 @@ class SeasonalTrendEngine:
 
     def fit(self, history: pd.DataFrame, regressors: list[str]) -> SeasonalTrendEngine:
         origin = month_start(history["ds"].min())
-        seasonal = len(history) >= 18
+        seasonal = len(history) >= SEASONAL_TREND_SEASONAL_MONTHS
         self.state = {"origin": origin.isoformat(), "seasonal": seasonal, "regressors": list(regressors)}
         X = self._design(history["ds"], history, origin, seasonal)
         y = history["y"].to_numpy(dtype=float)
@@ -430,8 +436,12 @@ def default_holdout(n: int) -> int:
 
 # The configurations are compared on up to this many windows of hold-out length before the last hold-out months...
 MAX_SELECTION_WINDOWS = 3
-# ...each with at least a year of history before it, so every comparison sees a full season.
+# ...each with at least a year of history before it, so every comparison sees a full season...
 MIN_SELECTION_TRAINING_MONTHS = 12
+# ...and with a year and a half when the history has room for two such windows. On less, the seasonal-trend engine
+# has no month-of-year terms (see SEASONAL_TREND_SEASONAL_MONTHS) and Prophet fits the year with half its terms, so a
+# window trained on 12 to 17 months judges models unlike the one that is finally trained.
+FULL_SELECTION_TRAINING_MONTHS = 18
 BACKTEST_THREADS = 4
 
 
@@ -439,14 +449,21 @@ def selection_windows(n: int, holdout: int) -> list[int]:
     """Where the windows that choose the configuration end (exclusive row positions), latest first.
 
     Each window is *holdout* months long and ends where the next one starts. The last *holdout* months of the series
-    are never in one, so the chosen configuration can be scored on months that played no part in choosing it.
+    are never in one, so the chosen configuration can be scored on months that played no part in choosing it. Every
+    window is trained on at least ``FULL_SELECTION_TRAINING_MONTHS`` months when at least two windows can be; shorter
+    histories make do with ``MIN_SELECTION_TRAINING_MONTHS``.
     """
-    ends: list[int] = []
-    end = n - holdout
-    while len(ends) < MAX_SELECTION_WINDOWS and end - holdout >= MIN_SELECTION_TRAINING_MONTHS:
-        ends.append(end)
-        end -= holdout
-    return ends
+
+    def ends(min_training: int) -> list[int]:
+        found: list[int] = []
+        end = n - holdout
+        while len(found) < MAX_SELECTION_WINDOWS and end - holdout >= min_training:
+            found.append(end)
+            end -= holdout
+        return found
+
+    full = ends(FULL_SELECTION_TRAINING_MONTHS)
+    return full if len(full) >= 2 else ends(MIN_SELECTION_TRAINING_MONTHS)
 
 
 def backtest(history: pd.DataFrame, options: TrainingOptions, holdout: int) -> dict:
@@ -540,33 +557,91 @@ def calibrated_half_width(
     return spread * scale * growth
 
 
-def _error(metrics: dict) -> float:
-    value = metrics["mape"] if metrics.get("mape") is not None else metrics["smape"]
-    return float(value)
-
-
 ERROR_KEYS = ("mape", "smape", "mae", "rmse", "accuracy")
 
 
-def _mean_metrics(results: list[dict]) -> dict:
-    """The average of each error measure over several windows (MAPE over the windows that have one)."""
+def comparison_scale(history: pd.DataFrame) -> float:
+    """The mean monthly sales of *history*: what every window's error is measured against."""
+    mean = float(history["y"].mean()) if len(history) else 0.0
+    return mean if mean > 0 else 1.0
+
+
+def _mean_metrics(results: list[dict], scale: float) -> dict:
+    """The average of each error measure over several windows (MAPE over the windows that have one).
+
+    ``error``, which chooses the configuration, is the mean absolute error of the windows as a percentage of *scale*,
+    the mean monthly sales of the history up to the last window. Every window is measured in units against the same
+    scale, so a window whose months sold nothing counts for what its forecast would have overstocked, no more and no
+    less. (MAPE is
+    undefined there, and sMAPE is 200% for any forecast above zero, so a few units forecast in the off-season used to
+    decide the choice.)
+    """
     mean: dict = {}
     for key in ERROR_KEYS:
         values = [r[key] for r in results if r.get(key) is not None]
         mean[key] = round(float(np.mean(values)), 2 if key == "accuracy" else 3) if values else None
-    mean["error"] = float(np.mean([_error(r) for r in results]))
+    mean["error"] = round(float(np.mean([r["mae"] for r in results])) / scale * 100, 3)
     return mean
+
+
+@dataclass(frozen=True)
+class Configuration:
+    """One model setting that training compares: the engine, its seasonality mode and whether it uses store notes."""
+
+    engine: str  # the engine option: "auto" (Prophet, or the seasonal-trend engine if Prophet fails) or an engine
+    seasonality_mode: str
+    use_llm_features: bool
+
+    @property
+    def engine_name(self) -> str:
+        if self.engine == "auto":
+            return "prophet" if prophet_available() else "seasonal_trend"
+        return self.engine
+
+    def options(self, base: TrainingOptions) -> TrainingOptions:
+        return replace(
+            base, engine=self.engine, seasonality_mode=self.seasonality_mode, use_llm_features=self.use_llm_features
+        )
+
+
+def configurations(
+    options: TrainingOptions, llm_choices: list[bool], seasonal_trend_fits: bool = True
+) -> list[Configuration]:
+    """The settings automatic training compares.
+
+    Prophet is tried with each seasonality mode asked for. With the engine on automatic, the seasonal-trend engine is
+    compared beside it when *seasonal_trend_fits*: every window that compares the configurations trains it on enough
+    months for its month-of-year terms. On fewer it is a trend line, which a seasonal series does not follow, and with
+    a short history too few months are left to see that. Its month-of-year terms are added to the trend, so it stands
+    for additive seasonality and is left out when multiplicative seasonality is asked for. An engine chosen explicitly
+    is the only one tried.
+    """
+    modes = ["additive", "multiplicative"] if options.seasonality_mode == "auto" else [options.seasonality_mode]
+    prophet = options.engine == "prophet" or (options.engine == "auto" and prophet_available())
+    seasonal_trend = options.engine == "seasonal_trend" or (
+        options.engine == "auto" and "additive" in modes and seasonal_trend_fits
+    )
+    found = []
+    for use_llm in llm_choices:
+        if prophet:
+            found += [Configuration(options.engine, mode, use_llm) for mode in modes]
+        if seasonal_trend:
+            found.append(Configuration("seasonal_trend", "additive", use_llm))
+    # Without Prophet, automatic training falls back to the seasonal-trend engine, whatever mode is asked for.
+    return found or [Configuration(options.engine, mode, use_llm) for use_llm in llm_choices for mode in modes[:1]]
 
 
 def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) -> TrainingResult:
     """Train a model on a monthly series with columns ``ds``, ``y`` and optional regressors.
 
-    Model selection: every candidate configuration (seasonality mode x with /
-    without the event regressors from store notes) is back-tested on up to
-    three rolling windows *before* the last hold-out months, and the one with
-    the lowest average error is refitted on the full history. ``candidates``,
-    ``baseline`` (the best configuration *without* event features) and
-    ``llm_improvement_pct`` describe that comparison.
+    Model selection: every candidate configuration (see ``configurations``:
+    Prophet with each seasonality mode and, with the engine on automatic, the
+    seasonal-trend engine, each with and without the event regressors from
+    store notes) is back-tested on up to three rolling windows *before* the
+    last hold-out months, and the one with the lowest average error (see
+    ``_mean_metrics``) is refitted on the full history; a tie keeps Prophet.
+    ``candidates``, ``baseline`` (the best configuration *without* event
+    features) and ``llm_improvement_pct`` describe that comparison.
 
     The reported error measures and accuracy come from the last hold-out
     months, which played no part in the choice, so they are not flattered by
@@ -587,58 +662,73 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     holdout = options.holdout_months or default_holdout(n)
     holdout = int(max(1, min(holdout, n - min_months // 2 - 1)))
 
-    modes = ["additive", "multiplicative"] if options.seasonality_mode == "auto" else [options.seasonality_mode]
     llm_choices = [True, False] if options.use_llm_features and active_regressors(history, True) else [False]
-    chosen_mode, chosen_llm = modes[0], llm_choices[0]
+    available = selection_windows(n, holdout)
+    # The seasonal-trend engine is compared only if every window trains it with its month-of-year terms.
+    seasonal_trend_fits = bool(available) and min(available) - holdout >= SEASONAL_TREND_SEASONAL_MONTHS
+    compared = configurations(options, llm_choices, seasonal_trend_fits)
+    chosen = compared[0]
     metrics: dict = {"holdout_months": holdout}
     errors: list[float] = []  # the chosen configuration's back-test errors, which set the interval
 
     if n - holdout >= 3:
-        configurations = [(mode, use_llm) for use_llm in llm_choices for mode in modes]
         # One configuration needs no choosing; otherwise choose on earlier windows when the history has room.
-        windows = selection_windows(n, holdout) if len(configurations) > 1 else []
-        unseen = bool(windows) or len(configurations) == 1
+        windows = available if len(compared) > 1 else []
+        unseen = bool(windows) or len(compared) == 1
         windows = windows or [n]  # too short: compare on the last hold-out months themselves
 
-        configured = {
-            (mode, use_llm): TrainingOptions(
-                **{**options.__dict__, "seasonality_mode": mode, "use_llm_features": use_llm}
-            )
-            for mode, use_llm in configurations
-        }
-        jobs = [(configuration, end) for configuration in configurations for end in windows]
+        jobs = [(configuration, end) for configuration in compared for end in windows]
         # The back-tests are independent and mostly wait for CmdStan, so they run side by side, as in Prophet's own
         # cross-validation with parallel="threads".
         with ThreadPoolExecutor(max_workers=min(BACKTEST_THREADS, len(jobs))) as pool:
-            scores = list(pool.map(lambda job: backtest(history.iloc[: job[1]], configured[job[0]], holdout), jobs))
+            scores = list(
+                pool.map(lambda job: backtest(history.iloc[: job[1]], job[0].options(options), holdout), jobs)
+            )
 
+        # Measured on the months the windows can see, so the last hold-out months play no part in the choice.
+        scale = comparison_scale(history.iloc[: max(windows)])
+        seasonal_trend_compared = any(c.engine == "seasonal_trend" for c in compared)
+        failed_modes: set[str] = set()
         candidates = []
-        for mode, use_llm in configurations:
-            results = [
-                score
-                for (configuration, _), score in zip(jobs, scores, strict=True)
-                if configuration == (mode, use_llm)
-            ]
-            if use_llm and not any(r["regressors"] for r in results):
+        for configuration in compared:
+            results = [score for (c, _), score in zip(jobs, scores, strict=True) if c == configuration]
+            if configuration.use_llm_features and not any(r["regressors"] for r in results):
                 continue  # regressors constant inside every training window
-            candidates.append({"seasonality_mode": mode, "use_llm_features": use_llm, **_mean_metrics(results)})
-        best = min(candidates, key=lambda c: (c["error"], not c["use_llm_features"]))
-        chosen_mode, chosen_llm = best["seasonality_mode"], best["use_llm_features"]
+            engines = {r["engine"] for r in results}
+            if seasonal_trend_compared and engines != {configuration.engine_name}:
+                # Prophet could not fit a window and fell back, so these scores are partly the seasonal-trend
+                # engine's, which is compared in its own right; a Prophet that was never back-tested must not win.
+                failed_modes.add(configuration.seasonality_mode)
+                continue
+            engine = engines.pop() if len(engines) == 1 else configuration.engine_name
+            candidates.append({"configuration": configuration, "engine": engine, **_mean_metrics(results, scale)})
+        if failed_modes:
+            warnings.append(
+                f"Prophet could not fit this series in some back-tests ({' and '.join(sorted(failed_modes))} "
+                "seasonality), so those configurations were left out and the seasonal-trend engine was compared "
+                "without them."
+            )
+        best = min(
+            candidates,
+            key=lambda c: (
+                c["error"],
+                c["configuration"].engine_name != "prophet",
+                not c["configuration"].use_llm_features,
+            ),
+        )
+        chosen = best["configuration"]
         # The last hold-out's model is trained on n - holdout months, so a window trained on that many, or on two
         # years, is a fair sample of the final model's errors.
         fair = min(FULL_SEASON_MONTHS, n - holdout)
         errors = [
             error
             for (configuration, end), score in zip(jobs, scores, strict=True)
-            if configuration == (chosen_mode, chosen_llm) and end - holdout >= fair
+            if configuration == chosen and end - holdout >= fair
             for error in score["errors"]
         ]
 
         if unseen:
-            chosen = TrainingOptions(
-                **{**options.__dict__, "seasonality_mode": chosen_mode, "use_llm_features": chosen_llm}
-            )
-            checked = best if windows == [n] else backtest(history, chosen, holdout)
+            checked = best if windows == [n] else backtest(history, chosen.options(options), holdout)
             if checked is not best:
                 errors.extend(checked["errors"])
             metrics.update({k: checked[k] for k in ERROR_KEYS})
@@ -652,22 +742,24 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
         metrics["selection_windows"] = len(windows) if windows != [n] else 0
         metrics["candidates"] = [
             {
-                "seasonality_mode": c["seasonality_mode"],
-                "use_llm_features": c["use_llm_features"],
+                "engine": c["engine"],
+                "seasonality_mode": c["configuration"].seasonality_mode,
+                "use_llm_features": c["configuration"].use_llm_features,
                 "mape": c["mape"],
                 "smape": c["smape"],
+                "error": c["error"],
             }
             for c in candidates
         ]
-        with_llm = [c for c in candidates if c["use_llm_features"]]
-        without = [c for c in candidates if not c["use_llm_features"]]
+        with_llm = [c for c in candidates if c["configuration"].use_llm_features]
+        without = [c for c in candidates if not c["configuration"].use_llm_features]
         if with_llm and without:
             base = min(without, key=lambda c: c["error"])
             llm_best = min(with_llm, key=lambda c: c["error"])
-            metrics["baseline"] = {k: base[k] for k in ERROR_KEYS}
+            metrics["baseline"] = {k: base[k] for k in (*ERROR_KEYS, "error")}
             if base["error"]:
                 metrics["llm_improvement_pct"] = round((base["error"] - llm_best["error"]) / base["error"] * 100, 2)
-            if not chosen_llm:
+            if not chosen.use_llm_features:
                 warnings.append(
                     "Event features from store notes did not improve back-tested accuracy for this series, so the "
                     "final model uses sales history only."
@@ -675,11 +767,8 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     else:  # pragma: no cover - only for very short series
         warnings.append("Series too short for a hold-out evaluation; metrics are unavailable.")
 
-    final_options = TrainingOptions(
-        **{**options.__dict__, "seasonality_mode": chosen_mode, "use_llm_features": chosen_llm}
-    )
-    regs = active_regressors(history, chosen_llm)
-    engine = _fit_with_fallback(history, regs, final_options, warnings)
+    regs = active_regressors(history, chosen.use_llm_features)
+    engine = _fit_with_fallback(history, regs, chosen.options(options), warnings)
     profile = regressor_profile(history, regs)
     metrics["regressors"] = regs
     duration_ms = int((time.perf_counter() - started) * 1000)
@@ -688,7 +777,7 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
         payload=engine.to_payload(),
         metrics=metrics,
         params={
-            "seasonality_mode": chosen_mode,
+            "seasonality_mode": chosen.seasonality_mode,
             "requested_seasonality_mode": options.seasonality_mode,
             "changepoint_prior_scale": options.changepoint_prior_scale,
             "interval_width": options.interval_width,

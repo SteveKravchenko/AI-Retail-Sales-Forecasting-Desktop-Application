@@ -372,7 +372,15 @@ def test_train_model(client, model, dataset):
     assert 0 < metrics["mape"] < 25
     assert "baseline" in metrics and "llm_improvement_pct" in metrics
     assert metrics["mape"] <= metrics["baseline"]["mape"]
-    assert len(metrics["candidates"]) == 4
+    # Prophet with each seasonality mode, and the seasonal-trend engine, each with and without store-note events
+    assert sorted((c["engine"], c["seasonality_mode"]) for c in metrics["candidates"]) == [
+        ("prophet", "additive"),
+        ("prophet", "additive"),
+        ("prophet", "multiplicative"),
+        ("prophet", "multiplicative"),
+        ("seasonal_trend", "additive"),
+        ("seasonal_trend", "additive"),
+    ]
     assert model["dataset_name"] == dataset["name"]
     assert client.get(f"/api/v1/models/{model['id']}").json()["id"] == model["id"]
     assert [m["id"] for m in client.get("/api/v1/models", params={"dataset_id": dataset["id"]}).json()] == [model["id"]]

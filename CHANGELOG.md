@@ -47,6 +47,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Categories sold only a few months a year are no longer forecast far above their last season. A category sold only
+  in November and December, at the same level for four years, was forecast up to about 40% higher for the next
+  season, with a hold-out accuracy as low as 7%, because automatic training compared only Prophet configurations, and
+  compared them on MAPE: periods in which nothing sold fell back to sMAPE, which is 200% for any forecast above zero,
+  so a few units forecast in the off-season decided the choice. With about three years of history or more, automatic training now
+  also back-tests the seasonal-trend engine. Every configuration is compared on the units it missed per month as a
+  share of the average monthly sales, and each comparison period is trained on at least a year and a half when the
+  history has room, so that both engines learn the whole year. That category now gets the seasonal-trend engine,
+  forecast within about 5% of its last season with 95-99.6% accuracy. The sample data's models are unchanged: Prophet
+  still wins on every one of them. The Train Model page names the engine of each configuration compared and shows the
+  error they were compared on. Choosing an engine, or multiplicative seasonality, still trains that engine alone.
 - The upload's warnings name the rows skipped because their quantity is empty or cannot be read, with each row's line
   and what it holds, as they already did for rows dated in the future. A month whose rows were all skipped this way is
   no longer said to have "no rows at all": a monthly file with an empty quantity for June sent the buyer looking for a
