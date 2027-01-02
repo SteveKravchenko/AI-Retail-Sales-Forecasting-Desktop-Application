@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format follows
   because they did not help on the earlier periods; five of the six categories still use them. The Train Model page
   says which months chose the model, and with less than about a year and a half of history, when the last months
   have to be used for both, the Accuracy tile says so. Training takes up to twice as long.
+- The forecasting service's Python packages are locked to exact versions in `backend/locks/` (Windows and Linux).
+  The installer bundled whatever was newest on the day it was built, so a breaking release of Prophet, pandas or
+  PyTorch could reach users without any change in this repository. CI tests the same versions the installer bundles.
 - Large CSV files take less than half the memory to upload. A 40 MB file with 695,000 rows took the service to 1.1 GB,
   enough to fail or stall an 8 GB office PC that also runs MySQL and GPT-2; it now peaks at about 510 MB, and the
   upload is about a fifth quicker. Values that recur, such as dates, products and categories, are kept once instead of
