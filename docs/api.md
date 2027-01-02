@@ -245,7 +245,9 @@ Returns `201`:
 
 `interval_width` is the prediction interval that `lower` and `upper` cover, from the model's training: `0.95` means
 sales are expected to fall between them in 95% of months. It is the `interval_width` setting at the time the model
-was trained, and `0.8` for a model that did not record one.
+was trained, and `0.8` for a model that did not record one. The bounds are set from the errors the model made in its
+back-tests, which its `params.interval_calibration` describes, and widen beyond the months those back-tests reached; a
+model without `interval_calibration` uses the forecasting engine's own interval.
 
 `actual` is filled in when the dataset contains sales for that month. This lets you compare a back-dated forecast
 with what really happened. `history` and `actual` cover only the months the model was trained on: a first or last

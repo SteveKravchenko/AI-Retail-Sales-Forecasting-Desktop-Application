@@ -450,7 +450,10 @@ def selection_windows(n: int, holdout: int) -> list[int]:
 
 
 def backtest(history: pd.DataFrame, options: TrainingOptions, holdout: int) -> dict:
-    """Fit on all but the last *holdout* months and score on those months."""
+    """Fit on all but the last *holdout* months and score on those months.
+
+    ``errors`` holds each month's error relative to the forecast (see ``relative_errors``), for the interval.
+    """
     options = replace(options, intervals=False)
     train, test = history.iloc[:-holdout], history.iloc[-holdout:]
     regs = active_regressors(train, options.use_llm_features)
@@ -462,7 +465,79 @@ def backtest(history: pd.DataFrame, options: TrainingOptions, holdout: int) -> d
     metrics = compute_metrics(test["y"].to_numpy(), yhat)
     metrics["engine"] = engine.name
     metrics["regressors"] = regs
+    metrics["errors"] = relative_errors(test["y"].to_numpy(), yhat, float(train["y"].mean()))
     return metrics
+
+
+# ------------------------------------------------------------ prediction interval
+#
+# The engines' own intervals are far narrower than the errors they make: Prophet's comes from how closely it fits the
+# months it was trained on, which a yearly-seasonal fit of monthly sales makes very close, so in rolling back-tests on
+# the sample data its "80%" interval held the actual sales in about a quarter of the months. Training already
+# forecasts months each model has not seen, in the back-tests that choose and score it, so the interval is set from
+# those errors instead: wide enough to cover them at the requested width, and never narrower than the engine's own.
+
+# A forecast near zero would make every error look huge, so errors are measured against at least this share of the
+# history's mean monthly sales.
+ERROR_SCALE_FLOOR = 0.1
+# Fewer back-test months than this say too little about the errors, and the engine's own interval is used.
+MIN_INTERVAL_ERRORS = 3
+# With less than two years of history the engines fit the yearly season with fewer terms, or none, so a back-test
+# trained on less makes far larger errors than a final model trained on two years or more: on the sample data 28-43%
+# against 3-7%. Such back-tests are left out of the interval when the final model has more history than they had.
+FULL_SEASON_MONTHS = 24
+
+
+def relative_errors(actual: np.ndarray, predicted: np.ndarray, mean_sales: float) -> list[float]:
+    """Each month's error as a share of the forecast (of ``ERROR_SCALE_FLOOR`` x the mean sales, if more)."""
+    scale = np.maximum(predicted, ERROR_SCALE_FLOOR * max(mean_sales, 0.0))
+    known = scale > 0
+    return [round(float(e), 6) for e in (actual[known] - predicted[known]) / scale[known]]
+
+
+def interval_calibration(errors: list[float], holdout: int, mean_sales: float) -> dict | None:
+    """What a model's interval is set from: the size of its back-test errors and how far ahead they were made."""
+    if len(errors) < MIN_INTERVAL_ERRORS:
+        return None
+    return {
+        "error_rms": round(float(np.sqrt(np.mean(np.square(errors)))), 6),
+        "errors": len(errors),
+        "holdout_months": int(holdout),
+        "mean_sales": round(float(mean_sales), 3),
+    }
+
+
+def _t_quantile(p: float, dof: int) -> float:
+    """Student's t quantile (Cornish-Fisher expansion), so a model with few back-test months gets a wider interval."""
+    z = NormalDist().inv_cdf(p)
+    return (
+        z
+        + (z**3 + z) / (4 * dof)
+        + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * dof**2)
+        + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * dof**3)
+    )
+
+
+def months_after(months: pd.Series, last: date | pd.Timestamp) -> np.ndarray:
+    """How many months after *last* each month is (1 for the month after it), at least 1."""
+    last = pd.Timestamp(last)
+    steps = (months.dt.year - last.year) * 12 + (months.dt.month - last.month)
+    return np.maximum(steps.to_numpy(dtype=float), 1.0)
+
+
+def calibrated_half_width(
+    yhat: np.ndarray, months_ahead: np.ndarray, calibration: dict, interval_width: float
+) -> np.ndarray:
+    """Half the width of the interval that covers the model's back-test errors at *interval_width*.
+
+    Within the months ahead the back-tests reached, the errors set the width. Further ahead, where nothing was
+    measured, it grows with the square root of the distance, so a forecast years beyond the data is far less certain
+    than the next month's.
+    """
+    spread = _t_quantile(0.5 + interval_width / 2, calibration["errors"]) * calibration["error_rms"]
+    scale = np.maximum(yhat, ERROR_SCALE_FLOOR * max(calibration["mean_sales"], 0.0))
+    growth = np.sqrt(np.maximum(1.0, months_ahead / max(1, calibration["holdout_months"])))
+    return spread * scale * growth
 
 
 def _error(metrics: dict) -> float:
@@ -516,6 +591,7 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     llm_choices = [True, False] if options.use_llm_features and active_regressors(history, True) else [False]
     chosen_mode, chosen_llm = modes[0], llm_choices[0]
     metrics: dict = {"holdout_months": holdout}
+    errors: list[float] = []  # the chosen configuration's back-test errors, which set the interval
 
     if n - holdout >= 3:
         configurations = [(mode, use_llm) for use_llm in llm_choices for mode in modes]
@@ -548,12 +624,23 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
             candidates.append({"seasonality_mode": mode, "use_llm_features": use_llm, **_mean_metrics(results)})
         best = min(candidates, key=lambda c: (c["error"], not c["use_llm_features"]))
         chosen_mode, chosen_llm = best["seasonality_mode"], best["use_llm_features"]
+        # The last hold-out's model is trained on n - holdout months, so a window trained on that many, or on two
+        # years, is a fair sample of the final model's errors.
+        fair = min(FULL_SEASON_MONTHS, n - holdout)
+        errors = [
+            error
+            for (configuration, end), score in zip(jobs, scores, strict=True)
+            if configuration == (chosen_mode, chosen_llm) and end - holdout >= fair
+            for error in score["errors"]
+        ]
 
         if unseen:
             chosen = TrainingOptions(
                 **{**options.__dict__, "seasonality_mode": chosen_mode, "use_llm_features": chosen_llm}
             )
             checked = best if windows == [n] else backtest(history, chosen, holdout)
+            if checked is not best:
+                errors.extend(checked["errors"])
             metrics.update({k: checked[k] for k in ERROR_KEYS})
         else:
             metrics.update({k: best[k] for k in ERROR_KEYS})
@@ -605,6 +692,7 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
             "requested_seasonality_mode": options.seasonality_mode,
             "changepoint_prior_scale": options.changepoint_prior_scale,
             "interval_width": options.interval_width,
+            "interval_calibration": interval_calibration(errors, holdout, float(history["y"].mean())),
             "holdout_months": holdout,
             "requested_engine": options.engine,
         },
@@ -618,16 +706,35 @@ def train(history: pd.DataFrame, options: TrainingOptions, min_months: int = 6) 
     )
 
 
-def predict(payload: str, profile: dict, start, horizon: int, interval_width: float = 0.8) -> pd.DataFrame:
-    """Predict *horizon* months starting at *start* with a stored model payload."""
+def predict(
+    payload: str,
+    profile: dict,
+    start,
+    horizon: int,
+    interval_width: float = 0.8,
+    calibration: dict | None = None,
+    training_end: date | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Predict *horizon* months starting at *start* with a stored model payload.
+
+    With the model's *calibration* and the last month it was trained on, the interval is widened to cover its
+    back-test errors (see ``calibrated_half_width``). Models trained by earlier versions have none and keep the
+    engine's own interval.
+    """
     if horizon < 1:
         raise ForecastingError("Horizon must be at least one month.")
     options = TrainingOptions(interval_width=interval_width)
     engine = load_engine(payload, options)
     months = month_range(start, horizon)
     out = engine.predict(_predict_frame(engine, months, profile))
+    out["ds"] = pd.to_datetime(out["ds"])
     out["yhat"] = out["yhat"].clip(lower=0)
+    if calibration and training_end is not None:
+        half = calibrated_half_width(
+            out["yhat"].to_numpy(), months_after(out["ds"], training_end), calibration, interval_width
+        )
+        out["yhat_lower"] = np.minimum(out["yhat_lower"], out["yhat"] - half)
+        out["yhat_upper"] = np.maximum(out["yhat_upper"], out["yhat"] + half)
     out["yhat_lower"] = out["yhat_lower"].clip(lower=0)
     out["yhat_upper"] = np.maximum(out["yhat_upper"], out["yhat"])
-    out["ds"] = pd.to_datetime(out["ds"])
     return out.reset_index(drop=True)

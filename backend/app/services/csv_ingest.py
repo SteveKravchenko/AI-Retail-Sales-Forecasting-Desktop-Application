@@ -10,7 +10,7 @@ produce (point-of-sale systems, ERPs, spreadsheets):
 * header mapping to canonical fields via synonyms, fuzzy matching and the
   preprocessing language model (GPT-2 by default), verified against the column
   *contents*
-* robust date parsing (ISO, US, European, month-only formats)
+* robust date parsing (ISO, US, European, month-only formats and ISO week labels)
 * robust number parsing (currency symbols, thousands separators, European
   decimals, accounting-style negatives)
 """
@@ -23,8 +23,10 @@ import io
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from functools import cached_property, lru_cache
 
 import numpy as np
@@ -47,6 +49,9 @@ class FieldSpec:
     kind: str  # "date" | "number" | "text"
     synonyms: tuple[str, ...]
     description: str
+    # The usual names in German, French, Spanish, Italian and Dutch, without accents (see _header_text). They are
+    # matched whole or word by word, never by likeness, so that "Month" is not taken for "monto" (Spanish: amount).
+    translations: tuple[str, ...] = ()
 
 
 FIELD_SPECS: dict[str, FieldSpec] = {
@@ -73,6 +78,44 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "business date",
         ),
         "calendar date of the sale order or transaction",
+        translations=(
+            "datum",
+            "belegdatum",
+            "verkaufsdatum",
+            "buchungsdatum",
+            "rechnungsdatum",
+            "monat",
+            "woche",
+            "kalenderwoche",
+            "zeitraum",
+            "date de vente",
+            "date vente",
+            "date facture",
+            "mois",
+            "semaine",
+            "jour",
+            "fecha",
+            "fecha de venta",
+            "fecha venta",
+            "fecha factura",
+            "mes",
+            "semana",
+            "dia",
+            "periodo",
+            "data",
+            "data vendita",
+            "data di vendita",
+            "data fattura",
+            "mese",
+            "settimana",
+            "giorno",
+            "verkoopdatum",
+            "factuurdatum",
+            "boekdatum",
+            "maand",
+            "dag",
+            "periode",
+        ),
     ),
     "units": FieldSpec(
         "units",
@@ -100,6 +143,42 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "count",
         ),
         "number of units or items sold quantity",
+        translations=(
+            "menge",
+            "anzahl",
+            "stueck",
+            "stueckzahl",
+            "verkaufte menge",
+            "verkaufsmenge",
+            "absatz",
+            "absatzmenge",
+            "einheiten",
+            "quantite",
+            "quantite vendue",
+            "qte",
+            "qte vendue",
+            "unites",
+            "unites vendues",
+            "cantidad",
+            "cantidad vendida",
+            "unidades",
+            "unidades vendidas",
+            "piezas",
+            "quantita",
+            "quantita venduta",
+            "qta",
+            "unita",
+            "unita vendute",
+            "pezzi",
+            "pezzi venduti",
+            "aantal",
+            "aantal verkocht",
+            "verkocht aantal",
+            "hoeveelheid",
+            "stuks",
+            "eenheden",
+            "verkochte eenheden",
+        ),
     ),
     "revenue": FieldSpec(
         "revenue",
@@ -123,6 +202,37 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "sales usd",
         ),
         "total money amount revenue of the sale",
+        translations=(
+            "umsatz",
+            "nettoumsatz",
+            "bruttoumsatz",
+            "umsatz netto",
+            "umsatz brutto",
+            "erloes",
+            "erloese",
+            "betrag",
+            "gesamtbetrag",
+            "chiffre d affaires",
+            "montant",
+            "montant total",
+            "montant ht",
+            "montant ttc",
+            "recette",
+            "recettes",
+            "importe",
+            "importe total",
+            "facturacion",
+            "ingresos",
+            "monto",
+            "fatturato",
+            "importo",
+            "ricavi",
+            "incasso",
+            "omzet",
+            "bedrag",
+            "opbrengst",
+            "totaalbedrag",
+        ),
     ),
     "product": FieldSpec(
         "product",
@@ -144,6 +254,29 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "style",
         ),
         "name or code of the product item sold",
+        translations=(
+            "artikel",
+            "artikelname",
+            "artikelbezeichnung",
+            "bezeichnung",
+            "produkt",
+            "produktname",
+            "produit",
+            "nom du produit",
+            "designation",
+            "libelle",
+            "producto",
+            "nombre del producto",
+            "articulo",
+            "descripcion",
+            "prodotto",
+            "nome prodotto",
+            "articolo",
+            "descrizione",
+            "productnaam",
+            "artikelnaam",
+            "omschrijving",
+        ),
     ),
     "category": FieldSpec(
         "category",
@@ -165,6 +298,32 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "type",
         ),
         "product category or department",
+        translations=(
+            "kategorie",
+            "warengruppe",
+            "produktgruppe",
+            "artikelgruppe",
+            "sortiment",
+            "abteilung",
+            "categorie",
+            "categorie de produit",
+            "famille",
+            "famille de produits",
+            "categoria",
+            "categoria de producto",
+            "familia",
+            "departamento",
+            "seccion",
+            "categoria prodotto",
+            "famiglia",
+            "reparto",
+            "gruppo merceologico",
+            "productgroep",
+            "artikelgroep",
+            "afdeling",
+            "assortiment",
+            "productcategorie",
+        ),
     ),
     "notes": FieldSpec(
         "notes",
@@ -187,22 +346,96 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "store comment",
         ),
         "free text comment about promotions events or problems",
+        translations=(
+            "notiz",
+            "notizen",
+            "bemerkung",
+            "bemerkungen",
+            "kommentar",
+            "kommentare",
+            "hinweis",
+            "remarque",
+            "remarques",
+            "commentaire",
+            "commentaires",
+            "evenement",
+            "nota",
+            "notas",
+            "comentario",
+            "comentarios",
+            "observaciones",
+            "promocion",
+            "evento",
+            "eventos",
+            "commento",
+            "commenti",
+            "osservazioni",
+            "promozione",
+            "opmerking",
+            "opmerkingen",
+            "notitie",
+            "notities",
+            "commentaar",
+            "promotie",
+        ),
     ),
 }
 
 # "sales" alone is ambiguous: it is used for units when no explicit units column exists.
-AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales")
+AMBIGUOUS_UNITS_HEADERS = ("sales", "total sales", "net sales", "verkauf", "ventes", "ventas", "vendite", "verkoop")
+
+# Letters that do not come apart into a letter and an accent, and German's umlauts, written as German writes them
+# without: "Stück" is "Stueck".
+_UNACCENTED = str.maketrans(
+    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "ø": "o", "Ø": "O", "æ": "ae"}
+    | {"Æ": "Ae", "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"}
+)
+
+
+def _header_text(header: str) -> str:
+    """A column name in plain lower-case words without accents, so that "Quantité" and "QUANTITE" read the same."""
+    decomposed = unicodedata.normalize("NFKD", str(header).translate(_UNACCENTED))
+    return normalize_text("".join(ch for ch in decomposed if not unicodedata.combining(ch)))
+
 
 # Words in a column's name that say it holds something other than the units sold, such as "Unit Price" or "Store".
 # A price or cost is never the units. The others are, when the name also says it is a quantity, as "Week Qty" does, or
 # ends in "sales", as "Store Sales" does ("Sales Week" holds week numbers).
-_MONEY_WORDS = {"price", "prices", "cost", "costs", "amount", "amounts"}
+_MONEY_WORDS = {
+    *("price", "prices", "cost", "costs", "amount", "amounts"),
+    *("preis", "preise", "kosten", "betrag", "prix", "cout", "couts", "montant", "precio", "precios", "coste"),
+    *("costes", "importe", "monto", "prezzo", "prezzi", "costo", "costi", "importo", "prijs", "prijzen", "bedrag"),
+}
+# German and Dutch join words: "Stückpreis" and "Verkoopprijs" are prices.
+_MONEY_ENDINGS = ("preis", "preise", "kosten", "betrag", "prijs", "prijzen")
+# When, in German, French, Spanish, Italian and Dutch.
+_PERIOD_WORDS = {
+    *("datum", "fecha", "jour", "jours", "dia", "dias", "giorno", "giorni", "dag", "dagen"),
+    *("woche", "wochen", "kalenderwoche", "kw", "semaine", "semaines", "semana", "semanas", "settimana", "settimane"),
+    *("weken", "monat", "monate", "mois", "mes", "meses", "mese", "mesi", "maand", "maanden", "quartal"),
+    *("trimestre", "trimestres", "kwartaal", "jahr", "jahre", "annee", "annees", "ano", "anos", "anno", "anni"),
+    *("jaar", "jaren"),
+}
+# Shops and branches, in the same languages.
+_STORE_WORDS = {
+    *("filiale", "filialen", "laden", "geschaeft", "markt", "magasin", "magasins", "boutique", "tienda", "tiendas"),
+    *("sucursal", "sucursales", "negozio", "negozi", "punto", "winkel", "winkels", "filiaal", "vestiging"),
+}
 _NOT_UNITS_WORDS = {
     *("date", "dates", "day", "days", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
     *("year", "years", "yr", "store", "stores", "shop", "shops", "branch", "branches"),
     *("id", "ids", "code", "codes", "sku", "skus", "upc", "ean", "gtin", "barcode", "barcodes", "plu"),
+    *_PERIOD_WORDS,
+    *_STORE_WORDS,
 }
-_QUANTITY_WORDS = {"units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"}
+_QUANTITY_WORDS = {
+    *("units", "qty", "qtys", "quantity", "quantities", "sold", "pieces", "pcs", "volume", "demand"),
+    *("menge", "anzahl", "stueck", "stueckzahl", "absatz", "absatzmenge", "verkaufsmenge", "einheiten", "verkauft"),
+    *("verkaufte", "quantite", "quantites", "qte", "unites", "vendu", "vendue", "vendus", "vendues", "cantidad"),
+    *("cantidades", "unidades", "piezas", "vendido", "vendida", "vendidos", "vendidas", "quantita", "qta", "unita"),
+    *("pezzi", "venduto", "venduta", "venduti", "vendute", "aantal", "hoeveelheid", "stuks", "eenheden", "verkocht"),
+    *("verkochte",),
+}
 
 # Words in a column's name that say where, when or with whom a sale was made, such as "Store", "Week No" or "Supplier
 # Name": no field the app reads. The language model gives every header to the field whose description is closest, so
@@ -213,8 +446,14 @@ _ELSEWHERE_WORDS = {
     *("day", "days", "weekday", "weekdays", "week", "weeks", "wk", "month", "months", "quarter", "quarters", "qtr"),
     *("year", "years", "yr", "fiscal"),
     *("supplier", "suppliers", "vendor", "vendors", "customer", "customers", "client", "clients"),
+    *_PERIOD_WORDS,
+    *_STORE_WORDS,
+    *("gebiet", "regione", "regio", "land", "pays", "pais", "paese", "stadt", "ville", "ciudad", "citta", "stad"),
+    *("lieferant", "lieferanten", "fournisseur", "fournisseurs", "proveedor", "proveedores", "fornitore"),
+    *("fornitori", "leverancier", "leveranciers", "kunde", "kunden", "cliente", "clientes", "clienti", "klant"),
+    *("klanten",),
 }
-_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key"}
+_LABEL_WORDS = {"id", "ids", "no", "nr", "num", "number", "name", "code", "key", "nummer", "numero", "nom", "naam"}
 
 DATE_FORMATS = (
     "%Y-%m-%d",
@@ -224,12 +463,11 @@ DATE_FORMATS = (
     "%d-%m-%Y",
     "%m-%d-%Y",
     "%d.%m.%Y",
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%dT%H:%M:%S",
-    "%m/%d/%Y %H:%M",
-    "%d/%m/%Y %H:%M",
     "%m/%d/%y",
     "%d/%m/%y",
+    "%d-%m-%y",
+    "%m-%d-%y",
+    "%d.%m.%y",
     "%Y%m%d",
     "%Y-%m",
     "%Y/%m",
@@ -595,8 +833,8 @@ def parse_numbers(series: pd.Series, decimal: str = ".") -> pd.Series:
 
 
 # Formats whose usual writers put a decimal point (US month-first) or a decimal comma (German day.month.year).
-_DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%Y %H:%M", "%m/%d/%y", "%b %d, %Y", "%B %d, %Y"}
-_DECIMAL_COMMA_DATES = {"%d.%m.%Y"}
+_DECIMAL_POINT_DATES = {"%m/%d/%Y", "%m-%d-%Y", "%m/%d/%y", "%m-%d-%y", "%b %d, %Y", "%B %d, %Y"}
+_DECIMAL_COMMA_DATES = {"%d.%m.%Y", "%d.%m.%y"}
 
 
 def _marks_shown(series: pd.Series) -> tuple[set[str], str | None]:
@@ -687,8 +925,10 @@ def _settle_day_order(sample: pd.Series, fmt: str) -> str:
 
 def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     """Explain how dates were read when the file could also be read with day and month swapped."""
-    values = series.astype(str).str.strip()
-    sample = values[values != ""].drop_duplicates()
+    written = series.astype(str).str.strip()
+    dates = _date_part(written)
+    first = (dates != "") & ~dates.duplicated()
+    sample, shown = dates[first], written[first]
     readings = _readings(sample, fmt)
     if readings is None:
         return None
@@ -698,14 +938,78 @@ def day_order_warning(series: pd.Series, fmt: str | None) -> str | None:
     order = "day/month/year" if fmt.index("%d") < fmt.index("%m") else "month/day/year"
     return (
         f"The dates fit both day/month/year and month/day/year. They were read as {order}, so "
-        f"{sample.iloc[position]} is {example.day} {example:%B %Y}. If that is wrong, save the dates as "
+        f"{shown.iloc[position]} is {example.day} {example:%B %Y}. If that is wrong, save the dates as "
         "YYYY-MM-DD and upload the file again."
     )
 
 
+# A time of day after the date, such as 10:00, 10:00:00.000 or 10:00 PM, and any time zone after it, as web shops
+# and payment systems write them: Z, UTC, GMT+1, +01:00 or +0100, or as tills and ERP systems name it: EST, CET or
+# MESZ, two to five capital letters after a space. Sales are counted by day, as for a workbook, so the time is set
+# aside before the date's format is chosen. Every date style is then read with or without a time, and day-first dates
+# with one are settled like the same dates without it instead of falling to the free-form parser, which reads them
+# month first. The zone is not converted, so each sale stays on the day written in the file: converting would move
+# evening sales to another day, a year of European times mixes +01:00 and +02:00, which pandas cannot hold in one
+# column, and a name such as IST or CST means different zones in different countries. Other text after the time,
+# such as a note, is not a zone name, so the value stays unreadable instead of being cut short.
+_TIME_AFTER_DATE = re.compile(
+    r"(?:\s+|(?<=\d)T)\d{1,2}:\d\d(?::\d\d(?:[.,]\d+)?)?(?:\s*[ap]\.?m\.?)?"
+    r"(?:\s*(?:z|(?:utc|gmt)(?:\s*[+-]\d{1,2}(?::?\d\d)?)?|[+-]\d\d(?::?\d\d)?)|\s+(?-i:[A-Z]{2,5}))?$",
+    re.IGNORECASE,
+)
+
+
+# An ISO 8601 week, such as 2024-W05 or 2024W05, as retail systems that report by week label their rows. It is read as
+# the Monday that starts the week, the way a file dated by its Mondays is, so the week counts in the month of its
+# Monday: 2025-W01 starts on 30 December 2024. A week its year does not have, such as 2021-W53, is left as written, so it
+# is skipped and counted like any other date that cannot be read.
+_ISO_WEEK = re.compile(r"(\d{4})-?W(\d\d)", re.IGNORECASE)
+
+
+def _week_monday(label: str) -> str:
+    """The Monday of an ISO week label as YYYY-MM-DD, or the label as written when its year has no such week."""
+    match = _ISO_WEEK.fullmatch(label)
+    try:
+        return date.fromisocalendar(int(match[1]), int(match[2]), 1).isoformat()
+    except ValueError:
+        return label
+
+
+def _date_part(values: pd.Series) -> pd.Series:
+    """The values as dates are read, worked out once for each distinct value.
+
+    The time of day after the date is set aside, and an ISO week label is replaced by the Monday that starts the week.
+    """
+    distinct = pd.Series(values.unique(), dtype=object)
+    stripped = distinct.str.replace(_TIME_AFTER_DATE, "", regex=True)
+    weeks = stripped.str.fullmatch(_ISO_WEEK)
+    if weeks.any():
+        stripped[weeks] = stripped[weeks].map(_week_monday)
+    if stripped.equals(distinct):
+        return values
+    return values.map(dict(zip(distinct, stripped, strict=True)))
+
+
+def _wall_time(value):
+    """A timestamp, or a column of them, as written: without the time zone the parser kept."""
+    if isinstance(value, pd.Series):
+        return value.dt.tz_localize(None) if isinstance(value.dtype, pd.DatetimeTZDtype) else value
+    return value.tz_localize(None) if value is not pd.NaT and value.tzinfo is not None else value
+
+
+def _parse_free_form(values: pd.Series) -> pd.Series:
+    try:
+        return _wall_time(pd.to_datetime(values, errors="coerce", format="mixed"))
+    except ValueError:
+        # Different time zones in a form the rule above does not know, such as 20240105T100000+0100: pandas cannot
+        # hold them in one column, so each distinct value is read by itself.
+        lookup = {value: _wall_time(pd.to_datetime(value, errors="coerce")) for value in values.unique()}
+        return pd.to_datetime(values.map(lookup))
+
+
 def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
     """Parse a text column to timestamps, choosing the best matching format."""
-    values = series.astype(str).str.strip()
+    values = _date_part(series.astype(str).str.strip())
     non_empty = values[values != ""]
     if non_empty.empty:
         return pd.Series(pd.NaT, index=series.index), None
@@ -721,8 +1025,7 @@ def parse_dates(series: pd.Series) -> tuple[pd.Series, str | None]:
         best_fmt = _settle_day_order(sample, best_fmt)
         parsed = pd.to_datetime(values, format=best_fmt, errors="coerce")
         return parsed, best_fmt
-    parsed = pd.to_datetime(values, errors="coerce", format="mixed")
-    return parsed, "mixed"
+    return _parse_free_form(values), "mixed"
 
 
 ISOLATION_GAP_MONTHS = 12  # a year or more without sales separates a stray row from the history
@@ -758,11 +1061,61 @@ def _first_of(month: int) -> pd.Timestamp:
     return pd.Timestamp(year=month // 12, month=month % 12 + 1, day=1)
 
 
-def months_without_rows(dates: pd.Series) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-    """The months between the first and the last date that no row is dated in, as runs of (first month, last month)."""
-    months = np.unique((dates.dt.year * 12 + dates.dt.month - 1).to_numpy())
-    gaps = np.flatnonzero(np.diff(months) > 1)
-    return [(_first_of(int(months[i]) + 1), _first_of(int(months[i + 1]) - 1)) for i in gaps]
+def _month_numbers(dates: pd.Series) -> pd.Series:
+    """Each date's month, counted as year * 12 + month - 1."""
+    return dates.dt.year * 12 + dates.dt.month - 1
+
+
+def months_without_rows(
+    dates: pd.Series, besides: frozenset[int] = frozenset()
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """The months between the first and the last date that no row is dated in, as runs of (first month, last month).
+
+    Months in *besides*, counted as ``_month_numbers`` counts them, are left out.
+    """
+    months = set(np.unique(_month_numbers(dates).to_numpy()).tolist())
+    runs: list[list[int]] = []
+    for month in range(min(months), max(months) + 1):
+        if month in months or month in besides:
+            continue
+        if runs and runs[-1][1] == month - 1:
+            runs[-1][1] = month
+        else:
+            runs.append([month, month])
+    return [(_first_of(first), _first_of(last)) for first, last in runs]
+
+
+def unread_months(kept: pd.Series, unread: pd.Series) -> pd.Series:
+    """The rows of *unread* whose month lies between the first and the last *kept* date and has no kept row, by month.
+
+    *unread* holds the dates of rows skipped because their units could not be read. Such a month still counts as a
+    month with no sales, but its rows are in the file, so it is not missing from it.
+    """
+    months = _month_numbers(kept).unique()
+    numbers = _month_numbers(unread)
+    return numbers[numbers.between(months.min(), months.max()) & ~numbers.isin(months)]
+
+
+def _and_list(names: list[str], shown: int = 5) -> str:
+    if len(names) > shown:
+        names = [*names[:shown], f"{len(names) - shown} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def unread_months_warning(months: pd.Series, lines: list[int], place: str = "line") -> str:
+    """Say which months count as months with no sales only because none of their units could be read.
+
+    *months* is ``unread_months``' result, and *lines* the line (or workbook row) of each row of the file.
+    """
+    named = []
+    for month, rows in months.groupby(months, sort=True):
+        first = min(lines[i] for i in rows.index)
+        more = f" and {len(rows) - 1} more" if len(rows) > 1 else ""
+        named.append(f"{_first_of(int(month)):%B %Y} ({place} {first}{more})")
+    return (
+        f"{len(named)} month(s) have rows, but none whose units could be read, so they count as months with no sales: "
+        f"{_and_list(named)}. Fill in the units and upload the file again."
+    )
 
 
 def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
@@ -771,16 +1124,16 @@ def _month_span(first: pd.Timestamp, last: pd.Timestamp) -> str:
     return f"{first:%B} to {last:%B %Y}" if first.year == last.year else f"{first:%B %Y} to {last:%B %Y}"
 
 
-def empty_months_warning(dates: pd.Series, shown: int = 5) -> str | None:
-    """Say which months have no rows at all, because they are trained on as months in which nothing was sold."""
-    runs = months_without_rows(dates)
+def empty_months_warning(dates: pd.Series, besides: frozenset[int] = frozenset(), shown: int = 5) -> str | None:
+    """Say which months have no rows at all, because they are trained on as months in which nothing was sold.
+
+    Months in *besides* have rows that were skipped, and are named by ``unread_months_warning`` instead.
+    """
+    runs = months_without_rows(dates, besides)
     if not runs:
         return None
     count = sum((last.year - first.year) * 12 + last.month - first.month + 1 for first, last in runs)
-    named = [_month_span(first, last) for first, last in runs[:shown]]
-    if len(runs) > shown:
-        named.append(f"{len(runs) - shown} more")
-    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    listed = _and_list([_month_span(first, last) for first, last in runs], shown)
     return (
         f"{count} month(s) between the first and the last date have no rows at all, so they count as months with no "
         f"sales: {listed}. If rows are missing from the file, add them and upload it again; if nothing was sold in "
@@ -837,16 +1190,17 @@ def numeric_parse_rate(series: pd.Series) -> float:
 
 
 def _header_score(header: str, spec: FieldSpec) -> float:
-    norm = normalize_text(header)
+    norm = _header_text(header)
     if not norm:
         return 0.0
     synonyms = [normalize_text(s) for s in spec.synonyms]
-    if norm in synonyms:
+    if norm in synonyms or norm in spec.translations:
         return 1.0
     tokens = set(norm.split())
     best = 0.0
     for syn in synonyms:
         best = max(best, difflib.SequenceMatcher(None, norm, syn).ratio())
+    for syn in (*synonyms, *spec.translations):
         syn_tokens = set(syn.split())
         if syn_tokens and syn_tokens <= tokens:
             best = max(best, 0.86 if len(syn_tokens) > 1 else 0.82)
@@ -909,7 +1263,7 @@ def detect_column_mapping(
         for col in columns:
             if (
                 col not in used
-                and normalize_text(col) in AMBIGUOUS_UNITS_HEADERS
+                and _header_text(col) in AMBIGUOUS_UNITS_HEADERS
                 and numeric_parse_rate(frame[col]) >= 0.8
             ):
                 mapping["units"], methods["units"] = col, "synonym"
@@ -1005,21 +1359,26 @@ class _ContentFallback:
 
 def _name_words(column: str) -> list[str]:
     """The words of a column's name, with "UnitPrice" read as "Unit Price"."""
-    return normalize_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", column)).split()
+    return _header_text(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(column))).split()
 
 
 def _may_be(fld: str, column: str) -> bool:
-    """False for a column whose name says it is not the units sold, such as "Unit Price", "Store" or "Week".
+    """False for a column whose name says it is not *fld*, such as "Unit Price", "Store" or "Week" for the units.
 
     Such a column holds numbers, so it would otherwise be taken for the units by its contents, or by the "unit" in its
-    name, and a model would be trained on prices, store numbers or week numbers.
+    name, and a model would be trained on prices, store numbers or week numbers. A column named for the sales, such
+    as "Ventas", is not the category, the product or the notes.
     """
+    if FIELD_SPECS[fld].kind == "text":
+        # A column named for the sales holds numbers, even when its name looks like "events", as "Ventas" does.
+        return _header_text(column) not in AMBIGUOUS_UNITS_HEADERS
     if fld != "units":
         return True
     names = _name_words(column)
     words = set(names)
     quantity = bool(words & _QUANTITY_WORDS) or names[-1:] == ["sales"]
-    return not (words & _MONEY_WORDS or (words & _NOT_UNITS_WORDS and not quantity))
+    money = words & _MONEY_WORDS or any(word.endswith(_MONEY_ENDINGS) for word in words)
+    return not (money or (words & _NOT_UNITS_WORDS and not quantity))
 
 
 def _names_elsewhere(column: str) -> bool:
@@ -1204,11 +1563,15 @@ def parse_sales_csv(
     bad_units = clean["units"].isna()
     if bad_date.any():
         warnings.append(f"{int(bad_date.sum())} row(s) skipped because the date could not be parsed.")
-    if (bad_units & ~bad_date).any():
+    unreadable = bad_units & ~bad_date
+    if unreadable.any():
+        written_units = raw[mapping["units"]][unreadable].astype(str).str.strip()
+        shown = written_units.map(lambda value: f"'{value}'" if value else "an empty cell")
         warnings.append(
-            f"{int((bad_units & ~bad_date).sum())} row(s) skipped because units were missing, not numeric or "
-            "impossibly large."
+            f"{int(unreadable.sum())} row(s) skipped because units were missing, not numeric or impossibly large: "
+            f"{_where(table, shown, clean.index[unreadable])}."
         )
+    unread = clean.loc[unreadable, "date"]
     clean = clean.loc[~(bad_date | bad_units)].copy()
     negative = int((clean["units"] < 0).sum())
     if negative:
@@ -1242,7 +1605,10 @@ def parse_sales_csv(
         clean = clean.loc[~stray]
     if step := months_apart(clean["date"]):
         raise CsvValidationError(cadence_error(clean["date"], step))
-    if empty := empty_months_warning(clean["date"]):
+    lost = unread_months(clean["date"], unread)
+    if len(lost):
+        warnings.append(unread_months_warning(lost, table.lines, "row" if table.sheet else "line"))
+    if empty := empty_months_warning(clean["date"], frozenset(lost.tolist())):
         warnings.append(empty)
 
     clean = clean.sort_values("date", kind="stable").reset_index(drop=True)

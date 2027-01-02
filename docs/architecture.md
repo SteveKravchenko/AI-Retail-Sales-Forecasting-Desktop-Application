@@ -191,6 +191,12 @@ flowchart LR
   candidates are compared on the hold-out itself, `accuracy_on_unseen_months` is false and a warning says so.
 - The back-tests are independent, so they run on four threads; most of their time is spent waiting for CmdStan.
   They skip Prophet's prediction intervals, which they do not use.
+- Each back-test also records every month's error as a share of its forecast (of a tenth of the mean monthly sales,
+  if more). The chosen configuration's errors, from the windows trained on at least two years, or on as many months
+  as the last hold-out's model when the history is shorter, are stored in the model's `params` as
+  `interval_calibration`: their root mean square, how many there are, the hold-out length and the mean monthly sales.
+  Back-tests on less history fit the yearly season with fewer terms, or none, and make far larger errors than the
+  final model.
 - For future months, `promo_intensity` follows each calendar month's historical average, because promotions are
   largely seasonal and planned. `disruption_intensity` is assumed to be zero.
 - The fitted model is serialised with `prophet.serialize.model_to_json` and stored in MySQL, so forecasts need no
@@ -206,9 +212,15 @@ every candidate was scored on the hold-out.
 ### Forecasting
 
 `POST /forecasts` loads the newest model for the dataset and scope (or a given `model_id`) and predicts the
-requested months with the model's prediction interval. Predictions are clipped at zero, rounded to whole units
-and stored as `forecasts` and `forecast_points`. When a forecast is read back, the service adds the latest months of
-history from `monthly_sales`, so the chart can be redrawn.
+requested months with the model's prediction interval. The engines' own intervals are far narrower than their errors
+(Prophet's "80%" interval held the actual sales in about a quarter of the months in rolling back-tests on the sample
+data), so each half of the interval is widened to t x RMS x the forecast (at least a tenth of the mean monthly sales),
+where RMS comes from `interval_calibration` and t is Student's t quantile for the interval width, with one degree of
+freedom per back-test error. Beyond the hold-out length it grows with the square root of the months ahead divided by
+that length. It is never narrower than the engine's own, and a model without `interval_calibration`, from an earlier
+version or with fewer than three back-test errors, keeps the engine's. Predictions are clipped at zero, rounded to
+whole units and stored as `forecasts` and `forecast_points`. When a forecast is read back, the service adds the latest
+months of history from `monthly_sales`, so the chart can be redrawn.
 
 ## Database
 

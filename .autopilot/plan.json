@@ -245,7 +245,7 @@
         "backend/sql/schema.mysql.sql"
       ],
       "dependsOn": [],
-      "doneOn": "2026-12-29"
+      "doneOn": "2027-01-01"
     },
     {
       "id": "T013",
@@ -808,7 +808,7 @@
     },
     {
       "id": "T039",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): read dotted day-first dates that carry a time, such as 01.02.2024 00:00",
       "area": "import",
       "priority": 1,
@@ -816,18 +816,19 @@
       "why": "DATE_FORMATS has %d.%m.%Y but no form of it with a time, so a German or Swiss ERP export written as '01.02.2023 00:00:00' falls back to the 'mixed' parser, which reads it month first. Confirmed on 2026-12-28: a monthly file from January 2023 to December 2024 in that form is read as 1 to 12 January 2023 and 1 to 12 January 2024, with only the warning that 11 months have no rows, so a model would be trained on two months of data with a gap. The same file without the times, and the slash and dash forms with a time, are read correctly. Dates with dots are never written month first.",
       "accept": [
         "A monthly file with dates like '01.02.2023 00:00:00' or '01.02.2023 00:00' is read as 1 February 2023 and so on, with no warning about months without rows",
-        "Daily files in those forms are read as before",
+        "Daily files in those forms are read day first too (they were not: in a January to March file, 33 of 90 days landed in the wrong month)",
         "Tests cover both forms for a monthly and a daily file"
       ],
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
       ],
-      "dependsOn": []
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
     },
     {
       "id": "T040",
-      "status": "todo",
+      "status": "done",
       "title": "fix(ingest): accept dates with a time zone instead of failing the upload",
       "area": "import",
       "priority": 1,
@@ -841,6 +842,210 @@
       "files": [
         "backend/app/services/csv_ingest.py",
         "backend/tests/test_csv_ingest.py"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
+    },
+    {
+      "id": "T041",
+      "status": "done",
+      "title": "fix(ingest): read day-first dates with seconds, a 12-hour clock or a two-digit year day first",
+      "area": "import",
+      "priority": 1,
+      "risk": "low",
+      "why": "DATE_FORMATS lists day-first slash dates with hours and minutes, but not with seconds or a 12-hour clock, no dash forms with a time, and no dotted form with a two-digit year. Dates such as '01/02/2023 00:00:00', '01-02-2023 00:00', '01-02-2023 00:00:00', '01/02/2023 12:00:00 AM', '01/02/2023 10:00:00.000' (SQL Server) and '01.02.23' therefore fall to the 'mixed' parser, which reads them month first. Confirmed on 2026-12-29: a monthly file from January 2023 to December 2024 in any of these forms is read as two months with an 11-month gap, and a daily January to March file puts days in the wrong month without any warning. The month-first US forms with seconds or AM/PM read correctly today, but only because the free-form parser happens to put the month first.",
+      "accept": [
+        "Monthly files dated on the first in each of those forms are read as 24 months, day first, with no warning about months without rows",
+        "Daily files in those forms are read with every date correct",
+        "US files with seconds or AM/PM, such as '01/31/2024 00:00:00' or '01/31/2024 12:00:00 AM', are still read month first, and files whose dates fit both orders get the same day-order warning as '01/02/2024'",
+        "Tests cover each form for a monthly and a daily file"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-29"
+    },
+    {
+      "id": "T042",
+      "status": "done",
+      "title": "feat(ingest): read ISO week labels such as 2024-W05 as the Monday of that week",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Retail systems often report sales by ISO week and write the week as 2024-W05 or 2024W05 instead of a date. Such files are refused today: confirmed on 2026-12-29, a weekly file of 104 weeks from 2023-W01 is refused with \"too many of its values are not dates, such as '2023-W01', '2023-W02' and '2023-W03'\", so the buyer has to rebuild the date column in Excel before the app can use the data. The week label is unambiguous (ISO 8601), so it can be read as the Monday that starts the week, the way a file dated by its Mondays is read now.",
+      "accept": [
+        "A weekly file with weeks written as 2024-W05 or 2024W05 is read, each week on its Monday, and gives the same monthly totals as the same file dated 2024-01-29 and so on",
+        "Week 53 is read in years that have one (2020-W53 is 28 December 2020), and a week that does not exist, such as 2021-W53, is skipped and counted like any other unreadable date",
+        "The user guide lists the form and says that a week counts in the month of its Monday",
+        "Tests cover both forms, week 53, a week that does not exist, and a file that mixes week labels with ordinary dates"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
+    },
+    {
+      "id": "T043",
+      "status": "done",
+      "title": "fix(ingest): read dates followed by a named time zone such as EST or CET",
+      "area": "import",
+      "priority": 2,
+      "risk": "low",
+      "why": "Some till and ERP exports name the zone after the time, as in '2024-01-05 10:00:00 EST' or '05.01.2024 10:00 CET'. The free-form parser cannot read such values, so the whole file is refused: confirmed on 2026-12-29, a weekly file dated '2023-01-02 10:00:00 EST' is refused with \"too many of its values are not dates\". Numeric zones and Z, UTC and GMT are already dropped while the time written is kept (T040); a named zone can be dropped the same way, because the day written in the file is kept whatever the zone means, so abbreviations that mean different zones in different countries do not matter.",
+      "accept": [
+        "Files with a two- to five-letter zone name after the time, such as EST, CET, CEST or AEDT, are read on the day and time written",
+        "AM and PM are kept as part of the time, so '01/05/2024 10:00 PM EST' is 22:00 on 5 January 2024",
+        "Text after a date that is not a zone name, such as a store note in the same cell, still makes the value unreadable rather than being cut off",
+        "Tests cover a zone name with and without AM/PM, with dotted and ISO dates, and a value that is not a date"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
+    },
+    {
+      "id": "T044",
+      "status": "done",
+      "title": "fix(forecast): make the prediction interval cover as many months as it says",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Buyers size safety stock from the upper bound, but the interval is far narrower than the model's real errors. Confirmed on 2026-12-30 with rolling back-tests on the sample data (fit at every third month from month 24, forecast 6 months, all products and three categories): Prophet's '80%' interval contained the actual sales in 26% of months for all products and 38-48% for the categories, and the seasonal-trend engine's in 50-69%. Prophet's band comes from its in-sample noise, which a yearly-seasonal fit on monthly data drives close to zero, and it barely widens with distance: a forecast for December 2029 from data ending December 2024 had a band of +-0.9%, narrower than January 2025's +-3%, while the model's own hold-out error was 3.5%. Training already forecasts months it has not seen in its back-tests, so the interval can be set from those errors.",
+      "accept": [
+        "In the same rolling back-tests on the sample data, the 80% interval contains the actual sales in at least 70% of months for all products and for each category, with both engines",
+        "The interval is never narrower than the engine's own, and it widens with the distance from the last month of training, so a month five years ahead has a wider interval than the first forecast month",
+        "A 95% interval is wider than a 90% one, which is wider than an 80% one",
+        "Models trained by earlier versions, which have no back-test errors stored, still forecast with the interval they had",
+        "The user guide says how the interval is set; tests cover the coverage, the widening with distance, the order of the widths and an old model"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/app/services/forecast_service.py",
+        "backend/tests/test_forecasting.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-30"
+    },
+    {
+      "id": "T045",
+      "status": "done",
+      "title": "fix(forecast): forecast a category that stopped selling from the months it sold nothing",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "A category's model is trained only up to the category's own last sale, so the months after it, in which nothing of the category sold, are never seen. Confirmed on 2026-12-30: in a file running from January 2022 to December 2024 whose 'Stopped' category last sold in June 2023, the category model was trained on January 2022 to June 2023 and forecast 518, 509 and 520 units for January to March 2025, with no warning. A buyer would order stock for a product line that has not sold for 18 months. Months with no rows between a category's first and last sale already count as no sales; the months after its last sale, up to the file's last trained month, should too.",
+      "accept": [
+        "A category whose last sale is before the last month the whole file is trained on is trained up to that month, with the months after its last sale as months with no sales, so its forecast reflects that it stopped selling",
+        "The training warnings name the category's last month with sales and how many months without sales follow it",
+        "A category that sells in the file's last month is trained as before, and an unfinished last month of the file stays out of every category's training",
+        "A category that started selling after the file's first month is still trained from its first sale",
+        "Tests cover a stopped category, a category that sells to the end, a stopped category in a file with an unfinished last month, and a category that started late; the user guide says how such categories are trained"
+      ],
+      "files": [
+        "backend/app/services/model_service.py",
+        "backend/tests/test_api.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
+    },
+    {
+      "id": "T046",
+      "status": "done",
+      "title": "fix(ingest): name the lines skipped for unreadable units and do not call their month empty",
+      "area": "ingest",
+      "priority": 2,
+      "risk": "low",
+      "why": "Rows whose units are blank or unreadable are skipped with only a count ('1 row(s) skipped because units were missing, not numeric or impossibly large'), unlike future-dated or stray rows, whose lines are named. When every row of a month is skipped this way, the month is trained as a month with no sales and the upload says it has 'no rows at all'. Confirmed on 2026-12-31: a monthly file whose June 2024 row has an empty units cell uploads with both warnings, so the buyer looks for a missing June row that is in the file, while the model learns a collapse to zero in June.",
+      "accept": [
+        "The warning about rows skipped for their units names their lines and values, as the warnings about future-dated rows do",
+        "A month whose rows were all skipped for unreadable units is named as such, with its lines, instead of as a month with no rows, and the warning says it counts as a month with no sales until the units are filled in",
+        "Months that really have no rows are still named as before, and a month that keeps at least one readable row is not named",
+        "Tests cover a blank units cell in a monthly file, unreadable units in one of several rows of a month, and a file with both kinds of month; the user guide's warnings list matches"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
+    },
+    {
+      "id": "T047",
+      "status": "done",
+      "title": "feat(ingest): recognise German, French, Spanish, Italian and Dutch column headers",
+      "area": "ingest",
+      "priority": 2,
+      "risk": "low",
+      "why": "The header names the app knows are English only, although it already reads day-first dates and European numbers. Without a GPT model, a file's columns are then found only by their contents, which cannot tell two number columns apart. Confirmed on 2026-12-31: a German export with the headers Datum;Menge;Umsatz is refused with 'Could not find a units sold / quantity column', and the category columns Kategorie, Warengruppe, Catégorie and Kategoria are ignored, so no category can be trained.",
+      "accept": [
+        "Files headed in German, French, Spanish, Italian or Dutch, such as Datum/Menge/Umsatz/Kategorie/Artikel, Date/Quantité/Chiffre d'affaires/Catégorie/Produit, Fecha/Cantidad/Importe/Categoría/Producto, Data/Quantità/Fatturato/Categoria/Prodotto and Datum/Aantal/Omzet/Categorie/Artikel, are read with every column found by its name, with or without accents",
+        "A price or cost column in those languages, such as Preis, Prix, Precio, Prezzo or Prijs, is never read as the units or the revenue",
+        "English headers are found as before, and the existing tests still pass",
+        "Tests cover each language; the user guide's column table lists the new names"
+      ],
+      "files": [
+        "backend/app/services/csv_ingest.py",
+        "backend/tests/test_csv_ingest.py",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "doneOn": "2026-12-31"
+    },
+    {
+      "id": "T048",
+      "status": "blocked",
+      "title": "fix(forecast): let automatic training choose the seasonal-trend engine when it back-tests better than Prophet",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "With the engine set to automatic, the back-tests that choose the model compare only Prophet's seasonality modes and the store-note events; the seasonal-trend engine is used only when Prophet fails. Prophet forecasts sharply seasonal categories badly, and nothing catches it. Confirmed on 2026-12-31: a category sold only from 1 November to 24 December, at the same level for four years (1,463 and 2,180 units in November and December 2024), gets a Prophet forecast of 2,041 and 3,066 units for November and December 2025, about 40% too much stock, with a back-tested MAPE of 41%. The seasonal-trend engine trained on the same file forecasts 1,484 and 2,162 with a back-tested MAPE of 1.5%, but automatic training never considers it.",
+      "accept": [
+        "With the engine set to automatic, the seasonal-trend engine is back-tested on the same windows as the Prophet configurations, with and without the store-note events, and the configuration with the lowest average error is trained, whichever engine it uses; a tie keeps Prophet",
+        "The compared configurations in the training result name their engine, and the Train Model page labels each one with it",
+        "Choosing Prophet or the seasonal-trend engine explicitly still trains only that engine",
+        "For the November-December category above, the forecast for the next season is within 10% of the last one, and the pull request reports which engine the sample data's all-products model and each category now use, with their accuracy before and after",
+        "Tests cover a series where the seasonal-trend engine wins, one where Prophet wins, and an explicit engine; the user guide's Train Model section says the engines are compared"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
+        "desktop/src/RetailForecast.Core/Models/ApiModels.cs",
+        "desktop/src/RetailForecast.Core/ViewModels/TrainModelViewModel.cs",
+        "docs/user-guide.md"
+      ],
+      "dependsOn": [],
+      "note": "Set aside on 2026-12-31: comparing the two engines does not fix the forecast it was written for, because the windows that choose the configuration are decided by months without sales, so Prophet is still chosen (see T049, which covers the cause). Back-testing the seasonal-trend engine beside Prophet, with each candidate naming its engine, is likely part of T049, and would add two candidates where the API and desktop tests expect four."
+    },
+    {
+      "id": "T049",
+      "status": "todo",
+      "title": "fix(forecast): stop over-forecasting categories that sell only a few months a year",
+      "area": "forecast",
+      "priority": 1,
+      "risk": "medium",
+      "why": "Confirmed on 2026-12-31: a category sold only from 1 November to 24 December, at the same level for four years (1,463 and 2,180 units in November and December 2024), is forecast at 2,041 and 3,066 units for November and December 2025 by automatic training (Prophet, multiplicative seasonality), about 40% more stock than last season, with a hold-out MAPE of 41%. The seasonal-trend engine trained on the same file forecasts 1,484 and 2,162, with a MAPE of 1.5%. Letting automatic training also back-test the seasonal-trend engine (T048) is not enough on its own: in the windows that choose the configuration, a window whose months all sold nothing falls back to sMAPE, which is 200% for any forecast above zero, so tiny off-season forecasts decide the choice; and the earliest window trains the seasonal-trend engine on 14 months, too few for its month-of-year terms. With both engines compared, Prophet is still chosen.",
+      "accept": [
+        "For the November-December category above, the forecast for the next season is within 10% of the last one, and the reported hold-out accuracy reflects it",
+        "Months without sales no longer decide which configuration is chosen: the error that compares configurations is on the same scale in every window, whether or not the window has months with sales",
+        "On the sample data, no model's accuracy drops by more than half a point, and the pull request lists each scope's engine, configuration and accuracy before and after",
+        "Tests cover a series sold only a few months a year, a steady seasonal series, and an explicitly chosen engine; the user guide's Train Model section matches"
+      ],
+      "files": [
+        "backend/app/services/forecasting.py",
+        "backend/tests/test_forecasting.py",
+        "docs/user-guide.md"
       ],
       "dependsOn": []
     }

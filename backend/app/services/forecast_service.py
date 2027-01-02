@@ -93,6 +93,8 @@ def create_forecast(session: Session, request: ForecastRequest) -> Forecast:
             start,
             request.horizon_months,
             interval_width=interval_width(model),
+            calibration=(model.params or {}).get("interval_calibration"),
+            training_end=model.training_end,
         )
     except forecasting.ForecastingError as exc:
         raise UnprocessableError(str(exc)) from exc
@@ -127,7 +129,8 @@ def create_forecast(session: Session, request: ForecastRequest) -> Forecast:
                 predicted=value,
                 lower=float(round(row.yhat_lower)),
                 upper=float(round(row.yhat_upper)),
-                actual=actuals.get(month),
+                # A trained month without a row comes after a category's last sale: it sold nothing.
+                actual=actuals.get(month, 0.0) if month <= model.training_end else None,
             )
         )
     forecast.total_predicted = total
@@ -166,16 +169,26 @@ def _summary(forecast: Forecast, dataset_name: str | None, model: TrainedModel |
 def history_window(
     session: Session, forecast: Forecast, months: int, model: TrainedModel | None = None
 ) -> list[HistoryPoint]:
-    """Up to *months* months of sales before the forecast starts, leaving out months the model was not trained on."""
+    """Up to *months* months of sales before the forecast starts, leaving out months the model was not trained on.
+
+    A month the model was trained on that has no row comes after a category's last sale, and is shown with no sales,
+    as it was trained.
+    """
     query = select(MonthlySales.month, MonthlySales.units).where(
         MonthlySales.dataset_id == forecast.dataset_id,
         MonthlySales.scope == forecast.scope,
         MonthlySales.month < forecast.start_month,
     )
-    if model is not None:
-        query = query.where(MonthlySales.month >= model.training_start, MonthlySales.month <= model.training_end)
-    rows = session.execute(query.order_by(MonthlySales.month.desc()).limit(months)).all()
-    return [HistoryPoint(month=m, units=float(u)) for m, u in reversed(rows)]
+    if model is None:
+        rows = session.execute(query.order_by(MonthlySales.month.desc()).limit(months)).all()
+        return [HistoryPoint(month=m, units=float(u)) for m, u in reversed(rows)]
+    last = min(model.training_end, forecast.start_month - relativedelta(months=1))
+    first = max(model.training_start, last - relativedelta(months=months - 1))
+    units = dict(session.execute(query.where(MonthlySales.month >= first, MonthlySales.month <= last)).all())
+    window = [
+        first + relativedelta(months=i) for i in range((last.year - first.year) * 12 + last.month - first.month + 1)
+    ]
+    return [HistoryPoint(month=m, units=float(units.get(m, 0.0))) for m in window]
 
 
 def forecast_detail(session: Session, forecast_id: int, history_months: int = 12) -> ForecastDetail:

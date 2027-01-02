@@ -61,12 +61,20 @@ supplier, such as `Store`, `Week No` or `Supplier Name`, instead of reading it a
 
 | Field | Required | Recognised names (examples) |
 |---|---|---|
-| Date | yes | date, order date, sale date, transaction date, txn date, invoice date, day, month, period |
+| Date | yes | date, order date, sale date, transaction date, txn date, invoice date, day, week, month, period |
 | Units sold | yes | units, units sold, qty, quantity, quantity sold, sold |
 | Revenue | no | revenue, sales amount, amount, total, net sales, gross sales, turnover |
 | Product | no | product, product name, item, sku, article, item description |
 | Category | no | category, product category, department, dept, class, product group, segment |
 | Notes | no | notes, comments, remarks, store notes, event, events |
+
+The usual names in **German, French, Spanish, Italian and Dutch** are recognised too, with or without accents and in
+capitals or not: for example `Datum`, `Menge`, `Umsatz`, `Warengruppe` and `Artikel`; `Date de vente`, `Quantité`,
+`Chiffre d'affaires`, `Catégorie` and `Produit`; `Fecha`, `Cantidad`, `Importe`, `Familia` and `Producto`; `Data`,
+`Quantità`, `Fatturato`, `Reparto` and `Articolo`; `Verkoopdatum`, `Aantal`, `Omzet`, `Productgroep` and
+`Omschrijving`. A price, cost, week, year or store in those languages, such as `Stückpreis`, `Prix`, `Kalenderwoche`
+or `Filiale`, is never read as the units. `Ventas`, `Ventes`, `Vendite`, `Verkauf` and `Verkoop` are read like
+`Sales`: as the units only when no column is named for them.
 
 The parser accepts:
 
@@ -77,7 +85,15 @@ The parser accepts:
 - UTF-8 (with or without BOM), Windows-1252 and Latin-1 encodings, and UTF-16 with a BOM, which is what Excel's
   **Save As → Unicode Text (*.txt)** writes;
 - `,` `;` tab or `|` as the delimiter;
-- ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`) and month-only (`Mar 2024`) dates;
+- ISO (`2024-03-31`), US (`03/31/2024`), European (`31.03.2024`, `31/03/2024` or `31-03-2024`), two-digit-year
+  (`31.03.24`) and month-only (`Mar 2024`) dates. A time after the date, such as `10:00`, `10:00:00.000` or `10:00 PM`,
+  and a time zone after it, as in `2024-03-31T18:30:00Z` or `+01:00`, or named in capitals, as in
+  `2024-03-31 18:30 EST` or `31.03.2024 18:30 MESZ`, are ignored, so each sale counts on the day written in the file.
+  Other text after the time, such as a note, makes the date unreadable;
+- ISO weeks (`2024-W05` or `2024W05`), as systems that report sales by week write them. Each week is read as the Monday
+  that starts it, so a week counts in the month of its Monday: `2025-W01` starts on 30 December 2024 and counts in
+  December. Week 53 is read in the years that have one; a week that does not exist, such as `2021-W53`, is skipped
+  like any other date that cannot be read;
 - currency symbols, thousands separators, European decimals (`1.234,50`) and accounting negatives (`(12)`).
 
 A number such as `1.250` or `1,250` could be 1250 or 1.25, so each number column is read one way throughout. Its other
@@ -90,7 +106,8 @@ monthly data, and other files are read as month/day/year (day/month/year when th
 say which order was used. Dates written as `2024-03-31` are never ambiguous.
 
 Rows that cannot be read, such as a missing or invalid date or a non-numeric quantity, are skipped and counted in the
-upload's warnings. So are quantities that cannot be real: `inf`, `Infinity`, and numbers too large to fit, such as
+upload's warnings; for a quantity that is empty or cannot be read, the warning names each row's line and what it holds.
+So are quantities that cannot be real: `inf`, `Infinity`, and numbers too large to fit, such as
 `1e400` or anything above a billion billion (1e18). A revenue value like that is left empty, and the row is kept. A
 comma inside text that is not in quotes is handled when its place is clear, for example in a note at the end of the
 row. Otherwise the row is skipped and the warning names its line (its row, in a workbook). A few rows dated a year or more away
@@ -103,7 +120,15 @@ can be up to 50 MB.
 **A month with no rows at all** between the first and the last date counts as a month in which nothing was sold, for
 training and in the charts. A missed export usually causes it, so the upload's warnings name such months. If rows are
 missing, add them and upload the file again; if the store really sold nothing that month, the warning can be ignored.
-Months in which only some categories sold nothing are normal and are not named.
+Months in which only some categories sold nothing are normal and are not named. A month whose rows are all skipped
+because their quantities are empty or cannot be read counts as a month with no sales too, but its rows are in the file,
+so the warnings name it apart, with the line of its first row: fill in the quantities and upload the file again.
+
+**A category that stopped selling** before the end of the file, such as a discontinued product line, is trained up to
+the file's last month all the same: the months after its last sale count as months in which it sold nothing, so its
+forecast shows that it stopped instead of carrying on at its old level. Training warns which month it last sold in and
+how many months without sales follow, and forecasts show those months in their history with no sales. A category that
+started selling after the file's first month is trained from its first sale.
 
 **An unfinished last month** would look like a collapse in sales, so it is left out of training. The app compares where
 the sales stop with the months before, for daily and weekly files alike, and the upload's warnings name the month. Its
@@ -139,7 +164,8 @@ another one. Select a dataset to see what preprocessing found:
 
 The line under the file name says which model preprocessed the file: GPT-2, a GPT model such as `gpt-oss:20b`, or
 only the keyword rules.
-- **Warnings:** rows that were skipped and why, and a first or last month that looks unfinished.
+- **Warnings:** rows that were skipped and why, months with no sales because they have no rows or no readable
+  quantities, and a first or last month that looks unfinished.
 
 **Set as active** chooses the dataset used by the Train Model and Generate Forecast pages. **Delete** removes the
 dataset together with its models and forecasts.
@@ -187,6 +213,13 @@ The **Sales Forecast** chart shows recent history as a solid blue line and the f
 with the prediction interval shaded. The number of history months shown can be changed in Settings. The table
 below lists the predicted units for each month. Hover over a row to see its prediction interval. The page, the chart
 image and the Excel and PDF exports name the interval the model was trained with, such as "95% prediction interval".
+
+The interval comes from the errors the model made during training on months it had not seen: each back-test
+forecasts the months after its training data, and the interval is made wide enough to hold the actual sales of those
+months as often as it says, for example in 8 months out of 10 for an 80% interval. Beyond the months the back-tests
+reached (up to 6), it widens with the distance, so a forecast years after the last sale is far less certain than next
+month's. On the sample data the 80% interval for January 2025 is 18,067 to 20,219 units, and for December 2029
+49,364 to 70,704. Models trained by earlier versions keep the narrower interval they had until they are trained again.
 
 **Export** saves the forecast as:
 

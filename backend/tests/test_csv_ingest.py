@@ -117,7 +117,10 @@ def test_rows_with_infinite_units_are_skipped_with_the_usual_warning():
     assert parsed.frame["units"].tolist() == [10.0] * 10 + [5.0]
     assert parsed.frame["revenue"].iloc[0] == 20.0 and pd.isna(parsed.frame["revenue"].iloc[-1])
     assert parsed.rejected_rows == 2
-    assert "2 row(s) skipped because units were missing, not numeric or impossibly large." in parsed.warnings
+    assert (
+        "2 row(s) skipped because units were missing, not numeric or impossibly large: 'inf' (line 12), '1e400' "
+        "(line 13)." in parsed.warnings
+    )
 
 
 def test_german_file_reads_dots_as_thousands():
@@ -126,6 +129,70 @@ def test_german_file_reads_dots_as_thousands():
     assert parsed.frame["units"].sum() == 2230
     assert parsed.frame["revenue"].tolist() == [2500.0, 1960.0]
     assert parsed.warnings == []
+
+
+# Exports from tills, shop systems and ERPs in the languages whose dates and numbers the app reads, as
+# (date, units, revenue, category, product) headers.
+EUROPEAN_HEADERS = {
+    "German": ("Datum", "Menge", "Umsatz", "Kategorie", "Artikel"),
+    "German ERP": ("Belegdatum", "Verkaufte Menge", "Erlös", "Warengruppe", "Artikelbezeichnung"),
+    "German till": ("Verkaufsdatum", "Stückzahl", "Umsatz (€)", "Produktgruppe", "Bezeichnung"),
+    "French": ("Date", "Quantité", "Chiffre d'affaires", "Catégorie", "Produit"),
+    "French shop": ("Date de vente", "Qté vendue", "Montant", "Famille", "Désignation"),
+    "Spanish": ("Fecha", "Cantidad", "Importe", "Categoría", "Producto"),
+    "Spanish shop": ("Fecha de venta", "Unidades vendidas", "Importe total", "Familia", "Descripción"),
+    "Italian": ("Data", "Quantità", "Fatturato", "Categoria", "Prodotto"),
+    "Italian shop": ("Data vendita", "Pezzi venduti", "Importo", "Reparto", "Articolo"),
+    "Dutch": ("Datum", "Aantal", "Omzet", "Categorie", "Artikel"),
+    "Dutch shop": ("Verkoopdatum", "Aantal verkocht", "Bedrag", "Productgroep", "Omschrijving"),
+    "capitals without accents": ("DATUM", "QUANTITE", "CHIFFRE D AFFAIRES", "CATEGORIE", "PRODUIT"),
+}
+FIELDS = ("date", "units", "revenue", "category", "product")
+
+
+def _european_csv(headers, days=pd.date_range("2024-01-01", "2024-06-30")) -> bytes:
+    rows = [f"{d:%d.%m.%Y};{10 + i % 5};{(10 + i % 5) * 3},50;Obst;Äpfel {i % 3}" for i, d in enumerate(days)]
+    return (";".join(headers) + "\n" + "\n".join(rows) + "\n").encode()
+
+
+@pytest.mark.parametrize("headers", EUROPEAN_HEADERS.values(), ids=EUROPEAN_HEADERS.keys())
+def test_headers_in_other_european_languages_are_found_by_name(headers, lexicon_preprocessor):
+    for preprocessor in (None, lexicon_preprocessor):
+        parsed = parse_sales_csv(_european_csv(headers), preprocessor)
+        assert parsed.column_mapping == dict(zip(FIELDS, headers, strict=True))
+        assert set(parsed.mapping_methods.values()) <= {"synonym", "fuzzy"}
+        assert parsed.frame["units"].sum() == sum(10 + i % 5 for i in range(182))
+        assert parsed.frame["category"].unique().tolist() == ["Obst"]
+
+
+PRICES = ["Preis", "Stückpreis", "Verkaufspreis", "Einkaufspreis", "Kosten", "Prix", "Prix unitaire", "Coût"]
+PRICES += ["Precio", "Precio unitario", "Coste", "Prezzo", "Prezzo unitario", "Costo", "Prijs", "Verkoopprijs"]
+
+
+@pytest.mark.parametrize("price", PRICES)
+def test_a_price_named_in_another_language_is_never_the_units_or_the_revenue(price, lexicon_preprocessor):
+    for preprocessor in (None, lexicon_preprocessor):
+        with_units = parse_sales_csv(_european_csv(("Datum", "Menge", price, "Kategorie", "Artikel")), preprocessor)
+        assert with_units.column_mapping["units"] == "Menge"
+        assert "revenue" not in with_units.column_mapping
+        with pytest.raises(CsvValidationError, match="Could not find a units sold / quantity column"):
+            parse_sales_csv(f"Datum;{price}\n01.01.2024;2,50\n02.01.2024;3,10\n".encode(), preprocessor)
+
+
+@pytest.mark.parametrize("header", ["Ventas", "Ventes", "Vendite", "Verkauf", "Verkoop"])
+def test_sales_in_another_language_are_the_units_only_when_no_column_says_units(header):
+    alone = parse_sales_csv(f"Fecha;{header}\n01.01.2024;12\n02.01.2024;13\n".encode())
+    assert alone.column_mapping == {"date": "Fecha", "units": header}
+    beside = parse_sales_csv(_european_csv(("Fecha", "Cantidad", header, "Familia", "Producto")))
+    assert beside.column_mapping["units"] == "Cantidad" and "revenue" not in beside.column_mapping
+
+
+@pytest.mark.parametrize(
+    "column", ["Filiale", "Woche", "Kalenderwoche", "Jahr", "Semaine", "Magasin", "Semana", "Tienda"]
+)
+def test_a_store_or_week_named_in_another_language_is_never_the_units(column):
+    with pytest.raises(CsvValidationError, match="Could not find a units sold / quantity column"):
+        parse_sales_csv(f"Datum;{column}\n01.01.2024;12\n08.01.2024;13\n".encode())
 
 
 def test_german_file_without_decimals_is_settled_by_delimiter_and_dates():
@@ -203,10 +270,44 @@ def _sales_csv(dates) -> bytes:
 MONTHS = pd.date_range("2023-01-01", periods=24, freq="MS")
 
 
-@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d/%m/%Y %H:%M"])
+# German and Swiss ERP exports write dotted dates with a time, such as 01.02.2023 00:00:00. Dots are never month first.
+DOTTED_WITH_TIME = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M"]
+# Day-first dates with a time as spreadsheets, tills and databases write them. Sales are counted by day, so the time
+# is set aside and the date read like the same date without one.
+DAY_FIRST_WITH_TIME = [
+    *DOTTED_WITH_TIME,
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M:%S.000",  # SQL Server
+    "%d/%m/%Y %I:%M:%S %p",
+    "%d/%m/%y %H:%M",  # Excel in the UK
+    "%d-%m-%Y %H:%M",
+    "%d-%m-%Y %H:%M:%S",
+    "%d-%m-%Y %I:%M %p",
+    "%d.%m.%y",
+    "%d.%m.%y %H:%M",
+]
+
+
+def _date_part(style: str) -> str:
+    """The format the date of *style* is read with: the time after it is set aside."""
+    return style.split(" ")[0]
+
+
+@pytest.mark.parametrize(
+    "style", ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%d-%m-%y", *DAY_FIRST_WITH_TIME]
+)
 def test_monthly_file_keeps_every_month_in_either_day_order(style):
     parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
-    assert parsed.date_format == style
+    assert parsed.date_format == _date_part(style)
+    assert list(parsed.frame["date"]) == list(MONTHS)
+    assert not [w for w in parsed.warnings if "have no rows at all" in w]
+
+
+@pytest.mark.parametrize("style", ["%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%y %I:%M %p"])
+def test_us_dates_with_a_time_are_still_read_month_first(style):
+    parsed = parse_sales_csv(_sales_csv(MONTHS.strftime(style)))
+    assert parsed.date_format == _date_part(style)
     assert list(parsed.frame["date"]) == list(MONTHS)
 
 
@@ -224,12 +325,185 @@ def test_dates_that_fit_both_day_orders_are_explained():
     assert [w for w in month_first.warnings if "month/day/year" in w and "02/03/2024 is 3 February 2024" in w]
 
 
-@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d"])
+def test_dates_with_a_time_that_fit_both_day_orders_are_explained_as_written():
+    parsed = parse_sales_csv(_sales_csv(["02/03/2024 10:00:00", "02/04/2024 10:00:00", "02/05/2024 10:00:00"]))
+    assert parsed.date_format == "%m/%d/%Y"
+    assert [w for w in parsed.warnings if "month/day/year" in w and "02/03/2024 10:00:00 is 3 February 2024" in w]
+
+
+def test_a_column_with_and_without_times_is_read_with_one_date_format():
+    stamps = [f"{month:%d/%m/%Y}" + (" 09:30" if i % 2 else "") for i, month in enumerate(MONTHS)]
+    parsed = parse_sales_csv(_sales_csv(stamps))
+    assert parsed.date_format == "%d/%m/%Y"
+    assert list(parsed.frame["date"]) == list(MONTHS)
+
+
+@pytest.mark.parametrize("style", ["%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d.%m.%Y", *DAY_FIRST_WITH_TIME])
 def test_daily_file_is_read_without_a_date_warning(style):
     days = pd.date_range("2024-01-01", periods=90, freq="D")
     parsed = parse_sales_csv(_sales_csv(days.strftime(style)))
-    assert parsed.date_format == style
+    assert parsed.date_format == _date_part(style)
     assert list(parsed.frame["date"]) == list(days)
+    assert parsed.warnings == []
+
+
+@pytest.mark.parametrize("style", DOTTED_WITH_TIME)
+def test_dotted_dates_with_a_time_say_the_numbers_use_a_decimal_comma(style):
+    # A tab-delimited file gives no hint, so the German date style settles 1.250 as 1250, as it does without the time.
+    days = pd.date_range("2024-01-01", periods=3, freq="D").strftime(style)
+    data = f"Datum\tMenge\n{days[0]}\t1.250\n{days[1]}\t980\n{days[2]}\t1.020\n".encode()
+    parsed = parse_sales_csv(data, None, {"date": "Datum", "units": "Menge"})
+    assert parsed.frame["units"].tolist() == [1250.0, 980.0, 1020.0]
+    assert parsed.warnings == []
+
+
+# Web shops and payment systems export ISO timestamps with a time zone. Each sale stays on the day written in the file:
+# 23:30 at -05:00 converted to UTC would be the next day.
+ZONED_STAMPS = [
+    "{:%Y-%m-%d}T10:00:00Z",
+    "{:%Y-%m-%d}T10:00:00+01:00",
+    "{:%Y-%m-%d}T23:30:00-05:00",
+    "{:%Y-%m-%d} 10:00:00 +0100",
+    "{:%Y-%m-%d}T10:00:00.250Z",
+    "{:%Y-%m-%d} 10:00 UTC",
+]
+DAYS_2024 = pd.date_range("2024-01-01", "2024-12-31", freq="D")
+
+
+@pytest.mark.parametrize("stamp", ZONED_STAMPS)
+def test_dates_with_a_time_zone_keep_the_day_written(stamp):
+    parsed = parse_sales_csv(_sales_csv([stamp.format(day) for day in DAYS_2024]))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        lambda i, day: "+02:00" if 4 <= day.month <= 10 else "+01:00",  # a year in Germany: CET and CEST
+        lambda i, day: "Z" if i % 2 else "",  # zoned and plain dates in one file
+    ],
+    ids=["summer and winter time", "zoned and plain"],
+)
+def test_a_file_that_mixes_time_zones_keeps_the_days_written(zone):
+    stamps = [f"{day:%Y-%m-%d}T10:00:00{zone(i, day)}" for i, day in enumerate(DAYS_2024)]
+    parsed = parse_sales_csv(_sales_csv(stamps))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+# Tills and ERP systems that name the zone after the time. The name is set aside with the time, so each sale stays on
+# the day written, whatever the abbreviation means where the file was made.
+NAMED_ZONE_STAMPS = [
+    "{:%Y-%m-%d %H:%M:%S} EST",
+    "{:%Y-%m-%dT%H:%M:%S} AEDT",
+    "{:%d.%m.%Y %H:%M} CET",
+    "{:%d.%m.%Y %H:%M:%S} MESZ",  # German summer time
+    "{:%d/%m/%Y %H:%M} BST",
+    "{:%m/%d/%Y %I:%M %p} EST",
+    "{:%m/%d/%Y %I:%M:%S %p} PDT",
+]
+
+
+@pytest.mark.parametrize("stamp", NAMED_ZONE_STAMPS)
+def test_dates_with_a_named_time_zone_keep_the_day_written(stamp):
+    # 22:30 is late enough to land on the next day if the zone were converted to UTC.
+    parsed = parse_sales_csv(_sales_csv([stamp.format(day + pd.Timedelta("22:30:00")) for day in DAYS_2024]))
+    assert list(parsed.frame["date"]) == list(DAYS_2024)
+    assert parsed.warnings == []
+
+
+def test_am_and_pm_before_a_named_zone_are_read_as_part_of_the_time():
+    parsed, fmt = parse_dates(
+        pd.Series(["01/15/2024 10:00 PM EST", "01/16/2024 9:15 AM EST", "01/17/2024 12:00 AM CST"])
+    )
+    assert fmt == "%m/%d/%Y"
+    assert parsed.tolist() == [pd.Timestamp("2024-01-15"), pd.Timestamp("2024-01-16"), pd.Timestamp("2024-01-17")]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-01-05 10:00 Sale",  # a note, not a zone name in capitals
+        "2024-01-05 10:00 closed early",
+        "2024-01-05 10:00 CLOSED",  # longer than a zone name
+        "2024-01-05 10:00 EST late",
+        "2024-01-05 EST",  # a zone name without a time
+    ],
+)
+def test_text_after_a_date_that_is_not_a_zone_name_leaves_the_value_unreadable(value):
+    parsed, _ = parse_dates(pd.Series([value]))
+    assert parsed.isna().all()
+
+
+def test_compact_iso_dates_with_mixed_zones_are_read_without_the_zone():
+    # No separators, so the zone is left to the free-form parser, which cannot hold +01:00 and +02:00 in one column.
+    parsed, fmt = parse_dates(pd.Series(["20240105T100000+0100", "20240706T233000+0200", "20240707T100000Z"]))
+    assert fmt == "mixed"
+    assert parsed.tolist() == [
+        pd.Timestamp("2024-01-05 10:00"),
+        pd.Timestamp("2024-07-06 23:30"),
+        pd.Timestamp("2024-07-07 10:00"),
+    ]
+
+
+# Retail systems that report by ISO week write the week, such as 2024-W05 or 2024W05, instead of a date. A week is read
+# as the Monday that starts it, like the same file dated by its Mondays, so it counts in the month of its Monday.
+WEEKS = pd.date_range("2023-01-02", periods=104, freq="W-MON")  # 2023-W01 to 2024-W52
+
+
+def _monthly_units(parsed) -> pd.Series:
+    return parsed.frame.groupby(parsed.frame["date"].dt.to_period("M"))["units"].sum()
+
+
+@pytest.mark.parametrize("label", ["%G-W%V", "%GW%V"], ids=["2024-W05", "2024W05"])
+def test_a_weekly_file_with_iso_week_labels_is_read_like_the_same_file_dated_by_its_mondays(label):
+    by_week = parse_sales_csv(_sales_csv(WEEKS.strftime(label)).replace(b"Date,", b"Week,", 1))
+    by_monday = parse_sales_csv(_sales_csv(WEEKS.strftime("%Y-%m-%d")))
+    assert by_week.column_mapping["date"] == "Week"
+    assert list(by_week.frame["date"]) == list(WEEKS)
+    pd.testing.assert_series_equal(_monthly_units(by_week), _monthly_units(by_monday))
+    assert by_week.rejected_rows == 0
+    assert by_week.warnings == by_monday.warnings == []
+
+
+@pytest.mark.parametrize(
+    "label,monday",
+    [
+        ("2024-W05", "2024-01-29"),
+        ("2024W05", "2024-01-29"),
+        ("2024-w05", "2024-01-29"),
+        ("2020-W53", "2020-12-28"),  # 2020 has 53 ISO weeks
+        ("2020-W01", "2019-12-30"),  # a week counts in the month of its Monday
+        ("2025-W01", "2024-12-30"),
+    ],
+)
+def test_a_week_label_is_read_as_the_monday_that_starts_the_week(label, monday):
+    parsed, _ = parse_dates(pd.Series([label]))
+    assert parsed.tolist() == [pd.Timestamp(monday)]
+
+
+@pytest.mark.parametrize("label", ["2021-W53", "2024-W00", "2024-W54"])
+def test_a_week_that_does_not_exist_is_not_a_date(label):
+    parsed, _ = parse_dates(pd.Series([label]))
+    assert parsed.isna().all()
+
+
+def test_a_week_that_does_not_exist_is_skipped_like_any_other_unreadable_date():
+    weeks = pd.date_range("2020-01-06", "2021-12-27", freq="W-MON")  # 2020-W02 to 2021-W52, with 2020-W53
+    parsed = parse_sales_csv(_sales_csv([*weeks.strftime("%G-W%V"), "2021-W53"]))
+    assert pd.Timestamp("2020-12-28") in set(parsed.frame["date"])
+    assert list(parsed.frame["date"]) == list(weeks)
+    assert parsed.rejected_rows == 1
+    assert parsed.warnings == ["1 row(s) skipped because the date could not be parsed."]
+
+
+def test_a_file_that_mixes_week_labels_and_dates_reads_both():
+    # An export that labels the first year by week and the second by the Monday of each week.
+    written = [*WEEKS[:52].strftime("%G-W%V"), *WEEKS[52:].strftime("%Y-%m-%d")]
+    parsed = parse_sales_csv(_sales_csv(written))
+    assert list(parsed.frame["date"]) == list(WEEKS)
+    assert parsed.rejected_rows == 0
     assert parsed.warnings == []
 
 
@@ -651,6 +925,76 @@ def test_several_months_with_no_rows_are_named_as_stretches():
     assert warning.startswith("13 month(s) between")
     assert "no sales: November 2020, January to February 2021, November 2021, " in warning
     assert "November 2022 and 4 more. " in warning
+
+
+def _monthly_csv_with(units: dict[int, str]) -> bytes:
+    """One row per month of MONTHS, with the units of the rows at the given positions written as given."""
+    rows = [f"{d:%Y-%m-%d},{units.get(i, 100 + i)}" for i, d in enumerate(MONTHS)]
+    return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
+
+
+def _daily_csv_with(days, units: dict[int, str]) -> bytes:
+    """One row per day, with the units of the rows at the given positions written as given."""
+    rows = [f"{d:%Y-%m-%d},{units.get(i, 100 + i % 7)}" for i, d in enumerate(days)]
+    return ("Date,Units\n" + "\n".join(rows) + "\n").encode()
+
+
+def _unread_months_warning(parsed):
+    found = [w for w in parsed.warnings if "none whose units could be read" in w]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def test_a_month_whose_only_row_has_no_units_is_named_with_its_line():
+    parsed = parse_sales_csv(_monthly_csv_with({5: ""}))  # June 2023, on line 7, has an empty units cell
+    assert parsed.rejected_rows == 1
+    assert (
+        "1 row(s) skipped because units were missing, not numeric or impossibly large: an empty cell (line 7)."
+        in parsed.warnings
+    )
+    assert _empty_months_warning(parsed) is None  # June has a row: it is not missing from the file
+    assert _unread_months_warning(parsed) == (
+        "1 month(s) have rows, but none whose units could be read, so they count as months with no sales: June 2023 "
+        "(line 7). Fill in the units and upload the file again."
+    )
+
+
+def test_a_month_that_keeps_a_readable_row_is_not_named():
+    days = DAYS[(DAYS >= "2023-01-01") & (DAYS < "2023-07-01")]
+    parsed = parse_sales_csv(_daily_csv_with(days, {40: "n/a"}))
+    assert parsed.rejected_rows == 1
+    assert (
+        "1 row(s) skipped because units were missing, not numeric or impossibly large: 'n/a' (line 42)."
+        in parsed.warnings
+    )
+    assert _unread_months_warning(parsed) is None and _empty_months_warning(parsed) is None
+
+
+def test_months_without_rows_and_months_without_readable_units_are_named_apart():
+    rows = _monthly_csv_with({5: "n/a", 9: "-", 10: "?"}).decode().splitlines(keepends=True)
+    del rows[3]  # March 2023 has no row at all
+    parsed = parse_sales_csv("".join(rows).encode())
+    assert parsed.rejected_rows == 3
+    assert _empty_months_warning(parsed).startswith(
+        "1 month(s) between the first and the last date have no rows at all, so they count as months with no sales: "
+        "March 2023. "
+    )
+    assert _unread_months_warning(parsed).startswith(
+        "3 month(s) have rows, but none whose units could be read, so they count as months with no sales: June 2023 "
+        "(line 6), October 2023 (line 10) and November 2023 (line 11). "
+    )
+
+
+def test_a_month_of_daily_rows_without_readable_units_names_its_first_line():
+    days = DAYS[(DAYS >= "2023-01-01") & (DAYS < "2023-07-01")]
+    march = {i: "x" for i, d in enumerate(days) if d.month == 3}
+    parsed = parse_sales_csv(_daily_csv_with(days, march))
+    assert parsed.rejected_rows == 31
+    assert (
+        "impossibly large: 'x' (line 61), 'x' (line 62), 'x' (line 63), 'x' (line 64), 'x' (line 65) and 26 more."
+        in (" ".join(parsed.warnings))
+    )
+    assert "months with no sales: March 2023 (line 61 and 30 more). " in _unread_months_warning(parsed)
 
 
 def test_months_without_sales_in_one_category_only_do_not_warn():

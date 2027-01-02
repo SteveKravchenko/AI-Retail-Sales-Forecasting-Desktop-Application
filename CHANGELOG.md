@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format follows
   If an upgrade step fails, the data stays in the database and `/health`, About and the status tooltip say which step
   failed and why. A database that a newer version has upgraded is left untouched, with a message to install that
   version. On a shared MySQL server only one PC upgrades at a time.
+- Column headers in German, French, Spanish, Italian and Dutch are recognised by name, with or without accents, for
+  every field: for example `Datum;Menge;Umsatz;Warengruppe;Artikel` or `Fecha;Cantidad;Importe;Categoría;Producto`.
+  The app already read these files' dates and numbers, but only English header names, so without a GPT model a German
+  export with `Datum;Menge;Umsatz` was refused for having no units column, and categories named `Kategorie`,
+  `Warengruppe` or `Catégorie` were ignored, so no category could be trained. Prices, costs, weeks, years and stores
+  named in those languages, such as `Stückpreis`, `Prix` or `Filiale`, are never read as the units, and the foreign
+  names are matched whole, never by likeness, so English headers such as `Month` or `Section` are read as before.
 - Excel workbooks (`.xlsx`) can be uploaded directly, by dropping them on the dashboard or choosing them in the file
   dialog. The first sheet is read like a CSV file: dates and numbers that Excel holds as such are read exactly, so
   `12.345` stays 12.345 whatever the PC's language, and values typed as text follow the CSV rules. When the workbook
@@ -23,6 +30,11 @@ All notable changes to this project are documented here. The format follows
   they used to be refused as "a binary file, not a CSV text file" although they hold an ordinary table. UTF-16 is read
   in either byte order when the file starts with a byte order mark, as Excel's files do. Workbooks and other binary
   files are still refused.
+- Weekly sales files that label each row with its ISO week, such as `2024-W05` or `2024W05`, are read instead of being
+  refused because "too many of its values are not dates". Each week is read as the Monday that starts it, so the file
+  gives the same monthly totals as the same sales dated by their Mondays, and a week counts in the month of its Monday.
+  Week 53 is read in the years that have one; a week that does not exist, such as `2021-W53`, is skipped and counted
+  like any other unreadable date.
 
 ### Changed
 
@@ -41,6 +53,51 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The upload's warnings name the rows skipped because their quantity is empty or cannot be read, with each row's line
+  and what it holds, as they already did for rows dated in the future. A month whose rows were all skipped this way is
+  no longer said to have "no rows at all": a monthly file with an empty quantity for June sent the buyer looking for a
+  June row that was in the file. Such months are now named apart, with the line of their first row, and the warning
+  says they count as months with no sales until the quantities are filled in.
+- A category that stopped selling is no longer forecast as if it still sold. Its model used to be trained only up to
+  its own last sale, so in a file running to December 2024 whose category last sold in June 2023, the forecast for
+  January to March 2025 was over 6,300 units a month, with no warning. The months after its last sale, up to the
+  file's last trained month, now count as months with no sales, as the months without rows between its first and last
+  sale already did: the forecast is 0, training warns which month the category last sold in and how many months
+  without sales follow, and the forecast's history and actual sales show those months with no sales. A category that
+  sells to the end of the file, or started selling late, is trained as before.
+- Prediction intervals hold the actual sales about as often as they say. They came from how closely the model fit the
+  months it was trained on, which is far closer than it forecasts: in rolling back-tests on the sample data, the 80%
+  interval held the actual sales in about a quarter of the months for all products and in at most 69% for any
+  category, so stock ordered to the upper bound ran short far more often than the interval suggested. It barely
+  widened with distance either: December 2029, five years after the sample's last sale, had a narrower interval than
+  January 2025. The interval is now set from the errors each model made in its training back-tests on months it had
+  not seen, and widens beyond the months those back-tests reached. In the same rolling back-tests, 80% intervals now
+  hold the actual sales in 76-93% of months for each scope (83% overall), and 90% and 95% intervals in 90-94% and
+  94-99% overall. On the sample data
+  January 2025's 80% interval is now ±5.6% instead of ±3.2%, and December 2029's ±18% instead of ±0.9%. Forecasts
+  themselves do not change. Models trained by earlier versions keep the interval they had until they are trained again.
+- Sales files with ISO timestamps that carry a time zone, such as `2024-01-05T10:00:00Z` or
+  `2024-01-05T10:00:00+01:00` from a web shop or payment system, are read instead of failing the upload with
+  "Internal server error". A European shop's export over a year, with `+01:00` in winter and `+02:00` in summer, and
+  files that mix zoned and plain dates are read too. Each sale stays on the day written in the file: the zone is not
+  converted, so an order at 23:30 at `-05:00` is not moved to the next day.
+- Dates written with dots and a time, such as `01.02.2023 00:00:00` or `01.02.2023 00:00` from a German or Swiss ERP
+  export, are read day first. They were read month first, so a monthly file from January 2023 to December 2024 became
+  1 to 12 January of each year, with only a warning that 11 months had no rows, and a model trained on it saw two
+  months of sales. In a daily file a third of the days landed in the wrong month. They now read like `01.02.2023`
+  without a time, which also settles numbers such as `1.250` as 1250 in the same file.
+- Day-first dates with a time in the other styles are read day first too: `31/01/2024 00:00:00`,
+  `31/01/2024 10:00:00.000` from SQL Server, `31/01/2024 12:00:00 AM`, `31/01/24 10:00` from Excel in the UK,
+  `31-01-2024 10:00` and `31-01-2024 10:00 PM`, and so are dotted and dashed dates with a two-digit year, such as
+  `31.01.24` and `31-01-24`. They were read month first in the same way as the dotted dates above. The time of day is
+  now set aside before the date's style is chosen, as it already was for Excel workbooks, so every date style reads
+  the same with or without a time, and a column with times on only some rows is read with one date style. US dates
+  with a time, such as `01/31/2024 12:00:00 AM`, are still read month first.
+- Dates whose time is followed by a zone name, such as `2024-01-05 10:00:00 EST`, `05.01.2024 10:00 CET`,
+  `05.01.2024 10:00:00 MESZ` or `01/05/2024 10:00 PM EST` from a till or ERP export, are read instead of the file being
+  refused because "too many of its values are not dates". The name, two to five capital letters, is set aside with
+  the time, so each sale stays on the day written in the file, whatever the abbreviation means where the file was made.
+  Other text after the time, such as a note typed into the date cell, still makes the date unreadable.
 - A store, region, week, weekday, year or supplier column is no longer read as the category when GPT column detection
   is on. GPT gave every column left over to the field it was closest to, with no way to say "none", so in a file with
   `Date`, `Store`, `Item` and `Units` the store numbers became the categories, and one model was trained per store or
